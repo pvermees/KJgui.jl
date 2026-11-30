@@ -4,21 +4,29 @@ version = "0.9.0"
 authors = ["pvermees <p.vermeesch@ucl.ac.uk>"]
 
 [deps]
+CSV = "336ed68f-0bac-5ca0-87d4-7b16caf5d00b"
 DataFrames = "a93c6f00-e57d-5684-b7b6-d8193f3e46c0"
 GLMakie = "e9467ef8-e4e7-5192-8a1a-b1aee30e663a"
 KJ = "c976074e-2e5b-4ac6-9301-394412a2f0b0"
+Logging = "56ddb016-857b-54e1-b83d-db4d58db5568"
 Makie = "ee78f7c6-11fb-53f2-987a-cfe4a2b5a57a"
+NativeFileDialog_jll = "94d9ae2c-efc7-56f8-9a02-54c47b797961"
+PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
 
 [compat]
+CSV = "0.10"
 DataFrames = "1.8.1"
-GLMakie = "0.13.8, 0.14, 0.15"
+GLMakie = "0.14"
 KJ = "0.8.5, 0.9"
-Makie = "0.24.8"
-julia = "^1.10"
+Logging = "1"
+Makie = "0.25"
+NativeFileDialog_jll = "1.1"
+PrecompileTools = "1"
+julia = "1.12"
 
 [extras]
-Infiltrator = "5903a43b-9cc3-4c30-8d17-598619ec4e9b"
+Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [targets]
-test = ["Test", "Infiltrator"]
+test = ["Statistics", "Test"]

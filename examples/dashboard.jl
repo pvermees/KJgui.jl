@@ -1,4 +1,5 @@
-using Revise, KJgui, GLMakie
+# Open the dashboard on the Lu-Hf test data. Run with `julia --threads=auto`.
+using KJgui
 
-result = KJgui.run_gui(path = joinpath(@__DIR__, "..", "test", "Lu-Hf"))
-display(result.fig; visible=true)
+gui = run_gui(path = joinpath(@__DIR__, "..", "test", "Lu-Hf"))
+wait(gui.screen)
