@@ -1,0 +1,6 @@
+# Bundle builds (see meta/build.jl); CI uploads the bundles as artifacts.
+build/
+
+# The app is an application: its manifests pin the bundled package versions
+# and are committed (the repository root ignores Manifest.toml).
+!Manifest.toml

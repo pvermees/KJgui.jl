@@ -1,0 +1,15 @@
+[AppBundler]
+bundler = "juliaimg"
+windowed = true
+juliaimg_precompile = true
+juliaimg_incremental = false
+juliaimg_strip_debug = true
+juliaimg_strip_docs = true
+selfsign = true
+
+app_name = "KJgui"
+app_display_name = "KJgui"
+app_summary = "Graphical user interface for KJ"
+app_description = "KJgui desktop app: a GLMakie dashboard for reducing LA-ICP-MS data with KJ."
+publisher_name = "Pieter Vermeesch"
+bundle_identifier = "com.github.pvermees.kjgui"

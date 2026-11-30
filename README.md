@@ -1,46 +1,123 @@
 # KJgui
 
-## GUI for KJ
-
-[KJ](https://github.com/pvermees/KJ.jl) is a free and open data
-reduction software package for LA-ICP-MS written in
-[Julia](https://julialang.org/). KJgui is an extension that provides a
-graphical user interface to KJ.
+A graphical user interface for [KJ](https://github.com/pvermees/KJ.jl), the free
+and open LA-ICP-MS data reduction package written in
+[Julia](https://julialang.org/). It covers the same workflow as KJ's text interface
+(`KJ.TUI()`): load a run, pick a decay system or concentration mode, tag reference
+materials, configure interferences and options, inspect and edit every analysis,
+process, and export.
 
 ## Installation
 
-KJgui tracks development branches of Makie and KJ, so install them
-together. Enter the following at the Julia console (a.k.a. REPL):
+KJgui needs [Julia](https://julialang.org/downloads/) 1.12 (with juliaup:
+`juliaup add 1.12`) and a graphics driver with OpenGL 3.3 or newer (`Xvfb` when
+running headless). It tracks development branches of Makie and KJ, so install it
+one of these two ways rather than from the package registry.
+
+### Try it out
+
+Clone KJgui and run it in its app environment, whose committed `Manifest.toml`
+pins every package to the versions KJgui is tested with:
+
+```sh
+git clone --branch sd/makie-gui2 https://github.com/pvermees/KJgui.jl
+cd KJgui.jl
+julia +1.12 --project=app -e 'using Pkg; Pkg.instantiate()'
+julia +1.12 --project=app --threads=auto -m KJguiApp test/Lu-Hf
+```
+
+The `instantiate` step downloads and precompiles everything once, which takes
+several minutes. The last line opens the dashboard on the example Lu-Hf data in
+`test/`; give it your own data folder instead, or nothing to start empty and pick
+one with **Load data folder…**. `-m KJguiApp --help` lists the options. To update
+later, `git pull` and run the `instantiate` line again.
+
+### In your own Julia environment
+
+To script with KJgui alongside other packages, add it and its development
+dependencies at the Julia prompt:
 
 ```julia
 using Pkg
 pkg"add ComputePipeline#sd/breaking-gui Makie#sd/breaking-gui GLMakie#sd/breaking-gui https://github.com/pvermees/KJ.jl https://github.com/pvermees/KJgui.jl#sd/makie-gui2"
 ```
 
-Requires Julia >= 1.10 and a GPU with OpenGL 3.3 (or `Xvfb` when running
-headless).
+### Desktop app
 
-## Minimal working example
+Bundles with Julia and everything precompiled, which need no Julia installation,
+will be published for Linux, macOS and Windows with the first KJgui release; see
+[app/README.md](app/README.md). Until then, use one of the routes above.
+
+## Usage
+
+Start Julia with several threads, so the window stays responsive while KJ fits:
+
+```sh
+julia --threads=auto
+```
 
 ```julia
 using KJgui
-KJgui.run_gui(path = "path/to/data")
+run_gui()                          # pick a folder with "Load data folder…"
+run_gui(path = "path/to/data")     # or open one directly
 ```
 
-`run_gui` opens the dashboard on the given folder of instrument files.
-Omit `path` to start empty and pick a folder with **Load data folder...**.
+The sidebar follows the order of KJ's own menu:
 
-From there: choose a decay system under **Method**, tag reference
-materials by clicking a row's `group` cell, add ratio plots, adjust the
-blank/signal windows by dragging on the time axis, set isobaric
-**Interferences**, and hit **Process data** to fit.
+1. **Data**: choose the instrument format (Agilent, ThermoFisher, FIN2) and load
+   a folder with one file per analysis.
+2. **Method**: the decay system and the channel of each isotope (P, D, d), with
+   the isotope a channel measures when it stands in for another (Hf178 for
+   Hf177), or concentration mode with its internal standard and that element's
+   concentration in the unknowns (from a mineral's stoichiometry or in wt%).
+3. **Reference materials**: click an analysis' *group* cell to tag it, either
+   together with every analysis sharing its name prefix or on its own.
+   **References…** lists the tagged groups and what each is used for:
+   fractionation standard, mass-bias standard, or neither (reference glasses
+   default to neither).
+4. **Interferences…**: isobaric corrections per isotope, poly-isotopic through
+   a proxy channel or mono-isotopic through a metal/oxide pair. The ratio KJ will
+   apply is shown and checked against IsoplotR's constants, and pairings that
+   cannot be right (different element, different reaction-cell mass shift) are
+   flagged in red.
+5. **Options…**: polynomial orders of the blank, drift and down-hole fits, and
+   the pulse/analog cutoff.
+6. **Process**, then **Export results…** as `.csv` (averaged ratios, or
+   concentrations) or as an IsoplotR `.json`.
+
+On the plots, drag the blank and signal window edges or the t0 line,
+Ctrl-drag to add a window, and double-click a point to flag it as an outlier.
+**Channels…** chooses which count rates are drawn, **+ ratio plot** adds ratio
+panels, and the isochron shows raw count ratios before processing and the fitted
+internal isochron with its age afterwards (or the Tera-Wasserburg concordia for
+U-Pb).
+
+## Scripting
+
+The dashboard is a view of a `KJgui.Session`, which can be driven without a
+window, and the plot recipes work on any `KJ.Sample`:
+
+```julia
+using KJgui, KJ, GLMakie
+s = KJgui.Session()
+KJgui.load!(s, "path/to/Lu-Hf")
+KJgui.tag!(s, 1, "BP")                         # analysis 1 and its prefix group
+wait(KJgui.process!(s))
+sampleplot(s.sample[]; fit = s.fit[], method = s.method[])
+```
 
 ## Walkthrough
 
 [![The interference-corrections panel over the dashboard](assets/interferences.png)](assets/walkthrough.mp4)
 
-A [recorded run through the dashboard](assets/walkthrough.mp4) (click the
-image to play): loading a folder, switching decay system, grouping the
-reference materials, adding ratio plots, dragging the blank/signal windows,
-configuring poly- and mono-isotopic interference corrections, and
-processing.
+A [recorded run through the dashboard](assets/walkthrough.mp4).
+
+## Development
+
+```julia
+using Pkg
+Pkg.test("KJgui")
+```
+
+`src/model.jl` holds the session and everything KJ-specific; `src/recipes.jl`
+the plot recipes; `src/ui/` the dashboard, one file per part.
