@@ -1,0 +1,223 @@
+# Build the KJgui desktop bundles (Julia + KJ + KJgui with baked pkgimages, one
+# relocatable .tar.gz per platform) with AppBundler. See app/README.md.
+#
+# - main pushes, PRs touching the app and manual runs: bundles end up as
+#   workflow artifacts.
+# - tag pushes: a GitHub release is created for the tag (if it doesn't exist
+#   yet) and the bundles are attached to it under stable names, which is what
+#   install.sh / install.ps1 download.
+name: Build app bundles
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    paths:
+      - 'app/**'
+      # KJgui's [deps] are recorded in app/Manifest.toml.
+      - 'Project.toml'
+      - '.github/workflows/build-app.yml'
+      - '.github/scripts/macos-fix-bundle.sh'
+      - 'install.sh'
+      - 'install.ps1'
+  workflow_dispatch:
+    inputs:
+      upload_tag:
+        description: 'Optional: existing release tag to upload the bundles to'
+        required: false
+        default: ''
+        type: string
+
+concurrency:
+  group: build-app-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+# Don't auto-precompile on instantiate: the app stack would be compiled into
+# ~/.julia only for AppBundler to compile it again into the bundle's own depot.
+# (The meta env would also precompile PyCall before Pkg.build() set it up.)
+env:
+  JULIA_PKG_PRECOMPILE_AUTO: '0'
+
+jobs:
+  build:
+    name: Build ${{ matrix.os }}-${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Every platform ships the same format: a relocatable .tar.gz with the
+        # right launcher per OS (bin/kjgui on unix, bin\kjgui.bat on Windows).
+        # The pkgimages are compiled with the bundled Julia, so each bundle is
+        # built natively on a runner of its own OS and arch.
+        include:
+          - runner: macos-latest
+            os: macos
+            arch: aarch64
+          - runner: macos-15-intel
+            os: macos
+            # `x86_64`, not `x64`: `--target-arch` goes to Julia's
+            # BinaryPlatforms.MacOS(arch), which only accepts x86_64/aarch64.
+            arch: x86_64
+          - runner: ubuntu-latest
+            os: linux
+            arch: x86_64
+            xvfb: true
+          - runner: ubuntu-24.04-arm
+            os: linux
+            arch: aarch64
+            xvfb: true
+          - runner: windows-latest
+            os: windows
+            arch: x86_64
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1.12'
+
+      - uses: julia-actions/cache@v2
+
+      # Mesa's software OpenGL for GLMakie under Xvfb: during the build it lets
+      # GLMakie's precompile workload render (baking the render path into the
+      # bundle), afterwards the smoke test renders a frame with it.
+      - name: Install Xvfb and Mesa
+        if: matrix.xvfb
+        run: sudo apt-get update && sudo apt-get install -y xvfb xauth libgl1 libglx-mesa0 libgl1-mesa-dri
+
+      - name: Instantiate AppBundler (meta env)
+        run: julia --project=app/meta -e 'using Pkg; Pkg.instantiate(); Pkg.build()'
+
+      - name: Instantiate app project
+        run: julia --project=app -e 'using Pkg; Pkg.instantiate()'
+
+      # app/meta/build.jl snapshots the checkout into app/build/source and runs
+      # `AppBundler build` on it; the bundle lands in app/build/out.
+      - name: Build bundle
+        run: >
+          ${{ matrix.xvfb && 'xvfb-run -a -s ''-screen 0 1024x768x24''' || '' }}
+          julia --project=app/meta app/meta/build.jl
+          --target-arch=${{ matrix.arch }}
+          --target-os=${{ matrix.os }}
+          --target-bundle=tarball
+
+      # AppBundler ships the macOS tarball unsigned, and its Mach-O binaries
+      # fail macOS's runtime page validation: the bundled Julia is SIGKILLed at
+      # launch on every stock Mac. Re-sign them ad hoc (and restore Julia's REPL
+      # precompile test helpers if stripped). See the script header.
+      - name: Fix macOS bundle (ad-hoc sign + REPL test helpers)
+        if: matrix.os == 'macos'
+        run: |
+          set -euo pipefail
+          for t in app/build/out/*.tar.gz; do
+            bash .github/scripts/macos-fix-bundle.sh "$t"
+          done
+
+      # Install the bundle the way users do (install.sh into a fresh HOME, so a
+      # path baked in at build time can't hide behind the build tree), then:
+      # - `--version` through the launcher: the installed app starts and loads;
+      # - the bundled Julia with --compiled-modules=strict: every package loads
+      #   from the pkgimages baked into the bundle (a stale cache errors instead
+      #   of silently recompiling on the user's first launch);
+      # - on Linux, `--smoke` under Xvfb: load the Lu-Hf test data, build the
+      #   dashboard and render one frame.
+      - name: Smoke test the installed bundle
+        if: matrix.os != 'windows'
+        run: |
+          set -euo pipefail
+          export HOME="$RUNNER_TEMP/smoke-home"
+          unset XDG_DATA_HOME
+          mkdir -p "$HOME"
+          KJGUI_TARBALL="$(ls app/build/out/*.tar.gz | head -1)" sh install.sh --no-run
+          case "$(uname -s)" in
+            Darwin) prefix="$HOME/Library/Application Support/KJgui-app"
+                    export USER_DATA="$HOME/Library/Application Support/KJgui" ;;
+            *)      prefix="$HOME/.local/share/KJgui-app"
+                    export USER_DATA="$HOME/.local/share/KJgui" ;;
+          esac
+          "$HOME/.local/bin/kjgui" --version
+          "$prefix/bin/julia" --compiled-modules=strict --eval 'using KJguiApp' -- --version
+          if [ "${{ matrix.os }}" = linux ]; then
+            xvfb-run -a -s '-screen 0 1024x768x24' \
+              "$HOME/.local/bin/kjgui" --smoke "$GITHUB_WORKSPACE/test/Lu-Hf"
+          fi
+
+      # GitHub's macOS runners may or may not give GLFW an OpenGL 3.3 context;
+      # try a real frame, but don't fail the build on it.
+      - name: Smoke test rendering (macOS, informational)
+        if: matrix.os == 'macos'
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          export HOME="$RUNNER_TEMP/smoke-home"
+          "$HOME/.local/bin/kjgui" --smoke "$GITHUB_WORKSPACE/test/Lu-Hf"
+
+      # The same install + load check on Windows (no OpenGL 3.3 on the runner,
+      # so no rendering): install.ps1 into a fresh user profile (Julia's
+      # homedir() is USERPROFILE, the app's depot cache is under LOCALAPPDATA).
+      - name: Smoke test the installed bundle (Windows)
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:USERPROFILE = Join-Path $env:RUNNER_TEMP 'smoke-home'
+          $env:LOCALAPPDATA = Join-Path $env:USERPROFILE 'AppData\Local'
+          $env:APPDATA = Join-Path $env:USERPROFILE 'AppData\Roaming'
+          New-Item -ItemType Directory -Force -Path $env:LOCALAPPDATA, $env:APPDATA | Out-Null
+          $env:KJGUI_TARBALL = (Get-ChildItem app\build\out\*.tar.gz | Select-Object -First 1).FullName
+          $env:KJGUI_NORUN = '1'
+          .\install.ps1
+          & (Join-Path $env:LOCALAPPDATA 'KJgui-bin\kjgui.cmd') --version
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::the installed bundle failed to start"; exit 1 }
+          $env:USER_DATA = Join-Path $env:LOCALAPPDATA 'KJgui'
+          & (Join-Path $env:LOCALAPPDATA 'KJgui-app\bin\julia.exe') --compiled-modules=strict --eval 'using KJguiApp' -- --version
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::the bundle's pkgimages did not load"; exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kjgui-${{ matrix.os }}-${{ matrix.arch }}
+          path: app/build/out/*.tar.gz
+          retention-days: 14
+
+  upload:
+    name: Upload to release
+    runs-on: ubuntu-latest
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/') || github.event.inputs.upload_tag != ''
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: ./artifacts
+
+      - name: Create release (tag pushes) and upload bundles
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG_NAME="${{ github.event.inputs.upload_tag || github.ref_name }}"
+          echo "Uploading to release: $TAG_NAME"
+
+          if ! gh release view "$TAG_NAME" > /dev/null 2>&1; then
+            gh release create "$TAG_NAME" --verify-tag --generate-notes \
+              --title "$TAG_NAME"
+          fi
+
+          find artifacts/ -type f -name '*.tar.gz' | while read -r file; do
+            # Stable, version-free asset names: kjgui-<os>-<arch>.tar.gz (the
+            # artifact dir is already `kjgui-<os>-<arch>`). This keeps
+            # `/releases/latest/download/<asset>` URLs permanent, so the
+            # installers never have to know the version.
+            name="$(basename "$(dirname "$file")").tar.gz"
+            echo "Uploading: $file as $name"
+            cp "$file" "$RUNNER_TEMP/$name"
+            gh release upload "$TAG_NAME" "$RUNNER_TEMP/$name" --clobber
+          done
+
+          echo "All bundles uploaded."

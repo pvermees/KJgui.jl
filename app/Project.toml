@@ -1,0 +1,28 @@
+name = "KJguiApp"
+uuid = "e82f2403-678d-444b-b70f-dc94791fbe2f"
+# The bundle is named kjgui-<version>-<arch>; keep this in step with KJgui's
+# own version in ../Project.toml.
+version = "0.9.0"
+authors = ["pvermees <p.vermeesch@ucl.ac.uk>"]
+
+# Makie, GLMakie, ComputePipeline and KJ are listed here only so that
+# [sources] can pin them: KJgui needs the Makie `sd/breaking-gui` branch and
+# KJ is not registered. Pkg reads [sources] from the active project only, so
+# every pinned package has to be a direct dependency.
+[deps]
+ComputePipeline = "95dc2771-c249-4cd0-9c9f-1f3b4330693c"
+GLMakie = "e9467ef8-e4e7-5192-8a1a-b1aee30e663a"
+KJ = "c976074e-2e5b-4ac6-9301-394412a2f0b0"
+KJgui = "2eef9ca3-af0c-42e0-b773-62fdacf1adee"
+Makie = "ee78f7c6-11fb-53f2-987a-cfe4a2b5a57a"
+
+[sources]
+# The checked-out KJgui, so the bundle ships the code it was built from.
+KJgui = {path = ".."}
+KJ = {url = "https://github.com/pvermees/KJ.jl", rev = "main"}
+ComputePipeline = {url = "https://github.com/MakieOrg/Makie.jl", rev = "sd/breaking-gui", subdir = "ComputePipeline"}
+GLMakie = {url = "https://github.com/MakieOrg/Makie.jl", rev = "sd/breaking-gui", subdir = "GLMakie"}
+Makie = {url = "https://github.com/MakieOrg/Makie.jl", rev = "sd/breaking-gui", subdir = "Makie"}
+
+[compat]
+julia = "1.12"

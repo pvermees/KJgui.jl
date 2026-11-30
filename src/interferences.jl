@@ -45,16 +45,6 @@ const REFERENCE_IRATIOS = let out = Dict{String,Float64}()
     out
 end
 
-"""
-The three pairings a `KJ.Gmethod` corrects, in the order KJ's
-`TUIchooseInterferenceTarget!` lists them.
-"""
-const INTERFERENCE_ROLES = (:P, :D, :d)
-
-"The pairing `role` names on `method`."
-role_pairing(method::KJ.Gmethod, role::Symbol) =
-    role === :P ? method.P : role === :D ? method.D : method.d
-
 "Mass number of a nuclide label, e.g. `\"Lu176\"` → `176`. `nothing` if absent."
 function nuclide_mass(nuclide::AbstractString)
     m = match(r"\d+", nuclide)
@@ -92,10 +82,11 @@ Returns `(status, applied, reference)` where status is
 `:ok` (agree), `:mismatch` (differ by more than `rtol`), `:unchecked` (no
 reference available) or `:invalid` (KJ has no ratio for the pair).
 
-A `:mismatch` means `settings/iratio.csv` disagrees with the IsoplotR
-constants — the correction will be wrong by `applied / reference`.
+The two tables come from different compilations and agree to within 0.5%; the
+default `rtol` of 1% flags only real errors, such as the Lu176/Lu175 row KJ
+once copied from Re and which scaled the correction by 62.7×.
 """
-function ratio_check(ion::AbstractString, proxy::AbstractString; rtol = 1.0e-3)
+function ratio_check(ion::AbstractString, proxy::AbstractString; rtol = 1.0e-2)
     applied = KJ.iratio(ion, proxy)
     reference = reference_ratio(ion, proxy)
     isnothing(applied) && return (:invalid, nothing, reference)
@@ -307,9 +298,8 @@ them: by interfering isotope for poly corrections, by interfering channel for
 mono. `channels` is the run's channel list, against which each spec is checked
 by [`is_applicable`](@ref).
 
-Called from `build_method` on every rebuild, since the method is
-reconstructed from scratch whenever a channel or proxy changes and
-interferences would otherwise be silently dropped.
+Called from `build_method` on every rebuild, since the method is rebuilt from
+the configuration on every edit.
 """
 function apply_interferences!(pairing::KJ.Pairing, specs, channels)
     for spec in specs
