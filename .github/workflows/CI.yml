@@ -1,0 +1,79 @@
+# Install KJgui the way the README's "own environment" route does (the Makie
+# branch packages and KJ from GitHub, KJgui from this checkout), precompile
+# everything, then run the tests. On Windows and Linux, with Julia 1.12 and
+# the current 1.13.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Precompile once, explicitly: a package that fails to precompile then fails
+# the job, instead of only being reported by the automatic precompile of
+# `Pkg.add`.
+env:
+  JULIA_PKG_PRECOMPILE_AUTO: '0'
+
+jobs:
+  test:
+    name: Julia ${{ matrix.julia }} - ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        julia: ['1.12', '1.13']
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: ${{ matrix.julia }}
+
+      # Packages and artifacts only: restored compiled caches would skip the
+      # precompilation this workflow is meant to check.
+      - uses: julia-actions/cache@v2
+        with:
+          cache-compiled: 'false'
+
+      # GLMakie needs OpenGL 3.3, both for its precompile workload and to
+      # render in the tests. The runners have no GPU: use Mesa's software
+      # renderer (on Linux under Xvfb).
+      - name: Install Mesa and start Xvfb (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgl1 libglx-mesa0 libgl1-mesa-dri
+          Xvfb :99 -screen 0 1024x768x24 > /dev/null 2>&1 &
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
+
+      - name: Install Mesa (Windows)
+        if: runner.os == 'Windows'
+        uses: ./.github/actions/mesa-windows
+
+      - name: Install KJgui into a fresh environment
+        run: |
+          julia --project=ci-env -e '
+            using Pkg
+            pkg"add ComputePipeline#sd/breaking-gui Makie#sd/breaking-gui GLMakie#sd/breaking-gui https://github.com/pvermees/KJ.jl"
+            Pkg.develop(path = ".")
+            Pkg.add(["CSV", "DataFrames", "Statistics", "Test"])
+            Pkg.status()'
+
+      # In parallel, as `Pkg.add` does for users.
+      - name: Precompile
+        run: julia --project=ci-env -e 'using Pkg; Pkg.precompile()'
+
+      - name: Run tests
+        run: julia --project=ci-env --threads=auto test/runtests.jl

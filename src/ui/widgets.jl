@@ -78,7 +78,9 @@ end
 function native_dialog_result(result::Cint, path)
     if result == 1
         chosen = unsafe_string(path[])
-        Libc.free(path[])   # NFD hands ownership of the string to the caller
+        # Free with NFD's own allocator: on Windows the DLL's C runtime heap
+        # need not be the one `Libc.free` uses.
+        @ccall libnfd.NFD_Free(path[]::Ptr{Cvoid})::Cvoid
         return chosen
     end
     result == 2 && return nothing   # cancelled

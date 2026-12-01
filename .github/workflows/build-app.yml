@@ -1,8 +1,9 @@
 # Build the KJgui desktop bundles (Julia + KJ + KJgui with baked pkgimages, one
 # relocatable .tar.gz per platform) with AppBundler. See app/README.md.
 #
-# - main pushes, PRs touching the app and manual runs: bundles end up as
-#   workflow artifacts.
+# - main pushes, PRs touching KJgui's source or the app, and manual runs:
+#   bundles end up as workflow artifacts, to download and try from the run's
+#   page.
 # - tag pushes: a GitHub release is created for the tag (if it doesn't exist
 #   yet) and the bundles are attached to it under stable names, which is what
 #   install.sh / install.ps1 download.
@@ -14,6 +15,8 @@ on:
     tags: ['v*']
   pull_request:
     paths:
+      # The bundle ships KJgui's source.
+      - 'src/**'
       - 'app/**'
       # KJgui's [deps] are recorded in app/Manifest.toml.
       - 'Project.toml'
@@ -103,6 +106,20 @@ jobs:
           --target-os=${{ matrix.os }}
           --target-bundle=tarball
 
+      # Windows' tar.exe can't create symlinks without admin rights or
+      # Developer Mode, and a few artifacts ship some (Bzip2_jll's bin/): the
+      # install fails for normal users, though it passes on the admin runner.
+      # Store every link as a copy of its target.
+      - name: Replace links in the Windows bundle
+        if: matrix.os == 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for t in app/build/out/*.tar.gz; do
+            python .github/scripts/dereference-links.py "$t" "$t.new"
+            mv "$t.new" "$t"
+          done
+
       # AppBundler ships the macOS tarball unsigned, and its Mach-O binaries
       # fail macOS's runtime page validation: the bundled Julia is SIGKILLed at
       # launch on every stock Mac. Re-sign them ad hoc (and restore Julia's REPL
@@ -174,6 +191,28 @@ jobs:
           $env:USER_DATA = Join-Path $env:LOCALAPPDATA 'KJgui'
           & (Join-Path $env:LOCALAPPDATA 'KJgui-app\bin\julia.exe') --compiled-modules=strict --eval 'using KJguiApp' -- --version
           if ($LASTEXITCODE -ne 0) { Write-Host "::error::the bundle's pkgimages did not load"; exit 1 }
+
+      # Mesa only after the build, so the Windows bundle is still built without
+      # GLMakie's OpenGL precompile workload (CI.yml covers precompiling with
+      # it). With Mesa the installed bundle can render a frame. Informational,
+      # like on macOS.
+      - name: Install Mesa (Windows)
+        if: matrix.os == 'windows'
+        continue-on-error: true
+        uses: ./.github/actions/mesa-windows
+
+      - name: Smoke test rendering (Windows, informational)
+        if: matrix.os == 'windows'
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $env:USERPROFILE = Join-Path $env:RUNNER_TEMP 'smoke-home'
+          $env:LOCALAPPDATA = Join-Path $env:USERPROFILE 'AppData\Local'
+          $env:APPDATA = Join-Path $env:USERPROFILE 'AppData\Roaming'
+          $env:USER_DATA = Join-Path $env:LOCALAPPDATA 'KJgui'
+          & (Join-Path $env:LOCALAPPDATA 'KJgui-bin\kjgui.cmd') --smoke (Join-Path $env:GITHUB_WORKSPACE 'test\Lu-Hf')
+          exit $LASTEXITCODE
 
       - uses: actions/upload-artifact@v4
         with:

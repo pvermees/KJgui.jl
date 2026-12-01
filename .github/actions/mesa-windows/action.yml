@@ -1,0 +1,25 @@
+name: Mesa OpenGL for Windows
+description: >
+  Install Mesa's software OpenGL (llvmpipe) from mesa-dist-win system-wide, so
+  GLFW gets an OpenGL 3.3+ context on GPU-less Windows runners. Without it,
+  GLMakie skips its OpenGL precompile workload and can't render.
+inputs:
+  version:
+    description: mesa-dist-win release
+    default: '26.3.1'
+runs:
+  using: composite
+  steps:
+    - shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $v = '${{ inputs.version }}'
+        $dir = Join-Path $env:RUNNER_TEMP 'mesa'
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        Push-Location $dir
+        Invoke-WebRequest "https://github.com/pal1000/mesa-dist-win/releases/download/$v/mesa3d-$v-release-msvc.7z" -OutFile mesa.7z
+        7z x mesa.7z | Out-Null
+        # Choice 1: the core desktop OpenGL drivers.
+        .\systemwidedeploy.cmd 1
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        Pop-Location
