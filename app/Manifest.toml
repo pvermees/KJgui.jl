@@ -1206,7 +1206,7 @@ version = "0.5.17"
 
 [[deps.Makie]]
 deps = ["Animations", "Artifacts", "Base64", "CRC32c", "ColorBrewer", "ColorSchemes", "ColorTypes", "Colors", "ComputePipeline", "Contour", "Dates", "DelaunayTriangulation", "Distributions", "DocStringExtensions", "Downloads", "FFTA", "FastInterpolations", "FileIO", "FixedPointNumbers", "Format", "FreeType", "FreeTypeAbstraction", "GeometryBasics", "GridLayoutBase", "ImageBase", "ImageClipboard", "ImageIO", "InteractiveUtils", "Interpolations", "IntervalSets", "InverseFunctions", "Isoband", "KernelDensity", "LaTeXStrings", "Latexify", "LinearAlgebra", "MacroTools", "Markdown", "MathTeXEngine", "NativeFileDialog_jll", "Observables", "OffsetArrays", "PNGFiles", "Packing", "PlotUtils", "PolygonOps", "PrecompileTools", "Preferences", "Printf", "REPL", "Random", "RelocatableFolders", "Scratch", "ShaderAbstractions", "SignedDistanceFields", "SparseArrays", "Statistics", "StatsBase", "StatsFuns", "StructArrays", "TriplotBase", "UnicodeFun", "Unitful"]
-git-tree-sha1 = "c5cdab6843985a6be88134f8e2d489905b19dba4"
+git-tree-sha1 = "fdb3661a62d12b650782732dd853ce0b9ef4cc22"
 repo-rev = "sd/breaking-gui"
 repo-subdir = "Makie"
 repo-url = "https://github.com/MakieOrg/Makie.jl"
