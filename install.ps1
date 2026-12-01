@@ -62,12 +62,21 @@ $Shortcut = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\KJgui.
 
 function Info($m) { Write-Host "==> $m" -ForegroundColor Cyan }
 function Warn($m) { Write-Host "warning: $m" -ForegroundColor Yellow }
-function Die($m)  { Write-Host "error: $m" -ForegroundColor Red; exit 1 }
+# `throw`, not `exit`: piped through `iex`, `exit` would close the user's
+# PowerShell window before they can read the message.
+function Die($m)  { throw "KJgui installer: $m" }
+
+# Remove-Item in Windows PowerShell 5.1 fails on paths over 260 characters,
+# which the bundle's deepest files come close to; rd with \\?\ does not.
+function Remove-Tree($path) {
+    if (Test-Path -LiteralPath $path) { cmd /c rd /s /q "\\?\$path" }
+}
 
 # ── Uninstall ─────────────────────────────────────────────────────────────────
 if ($Uninstall) {
     Info "Removing KJgui from $Prefix"
-    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $Prefix, $Shim, $Shortcut
+    Remove-Tree $Prefix
+    Remove-Item -Force -ErrorAction SilentlyContinue $Shim, $Shortcut
     Write-Host "Done. (The depot cache under $DataHome\KJgui was left intact.)"
     return
 }
@@ -111,9 +120,12 @@ $installedTag = if (Test-Path $RelMark) { (Get-Content $RelMark -Raw).Trim() } e
 if (-not $Force -and (Test-Path $Launcher) -and $targetTag -and $targetTag -ne 'local' -and $installedTag -eq $targetTag) {
     Info "KJgui $installedTag is already up to date."
 } else {
-    $stage   = Join-Path $DataHome ".kjgui-stage.$PID"
-    $tarball = Join-Path $DataHome ".kjgui-dl.$PID.tar.gz"
-    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $stage, $tarball
+    # Unpacked next to the install dir, without the archive's top folder: the
+    # staged paths are only 4 characters longer than the installed ones.
+    $stage   = "$Prefix.new"
+    $tarball = Join-Path $DataHome 'kjgui-download.tar.gz'
+    Remove-Tree $stage
+    Remove-Item -Force -ErrorAction SilentlyContinue $tarball
 
     try {
         if ($env:KJGUI_TARBALL) {
@@ -126,27 +138,34 @@ if (-not $Force -and (Test-Path $Launcher) -and $targetTag -and $targetTag -ne '
             } else {
                 Info "Downloading KJgui $targetTag (windows-$arch)"
             }
-            $ProgressPreference = 'Continue'
-            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $tarball
+            # curl.exe ships with Windows 10 (1803+) like tar.exe. Windows
+            # PowerShell's Invoke-WebRequest with its progress bar takes ~8x
+            # longer for the bundle.
+            if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
+                curl.exe -fL --progress-bar -o $tarball $url
+                if ($LASTEXITCODE -ne 0) { Die "download failed: $url" }
+            } else {
+                $ProgressPreference = 'SilentlyContinue'
+                Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $tarball
+            }
         }
 
         Info "Extracting"
         New-Item -ItemType Directory -Force -Path $stage | Out-Null
-        tar.exe -xzf $tarball -C $stage
+        tar.exe -xzf $tarball -C $stage --strip-components=1
         if ($LASTEXITCODE -ne 0) { Die "extraction failed (corrupt download?)" }
-
-        $bundle = Get-ChildItem -Directory $stage | Where-Object { $_.Name -like "$AppName-*" } | Select-Object -First 1
-        if (-not $bundle -or -not (Test-Path (Join-Path $bundle.FullName "bin\$AppName.bat"))) {
+        if (-not (Test-Path (Join-Path $stage "bin\$AppName.bat"))) {
             Die "bundle is missing bin\$AppName.bat, aborting"
         }
 
         Info "Installing to $Prefix"
-        Set-Content -Path (Join-Path $bundle.FullName '.release') -Value $targetTag -NoNewline
-        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $Prefix
-        Move-Item $bundle.FullName $Prefix
+        Set-Content -Path (Join-Path $stage '.release') -Value $targetTag -NoNewline
+        Remove-Tree $Prefix
+        Move-Item $stage $Prefix
     }
     finally {
-        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $stage, $tarball
+        Remove-Tree $stage
+        Remove-Item -Force -ErrorAction SilentlyContinue $tarball
     }
 
     # ── Command on PATH ───────────────────────────────────────────────────────
