@@ -106,6 +106,20 @@ jobs:
           --target-os=${{ matrix.os }}
           --target-bundle=tarball
 
+      # Windows' tar.exe can't create symlinks without admin rights or
+      # Developer Mode, and a few artifacts ship some (Bzip2_jll's bin/): the
+      # install fails for normal users, though it passes on the admin runner.
+      # Store every link as a copy of its target.
+      - name: Replace links in the Windows bundle
+        if: matrix.os == 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for t in app/build/out/*.tar.gz; do
+            python .github/scripts/dereference-links.py "$t" "$t.new"
+            mv "$t.new" "$t"
+          done
+
       # AppBundler ships the macOS tarball unsigned, and its Mach-O binaries
       # fail macOS's runtime page validation: the bundled Julia is SIGKILLed at
       # launch on every stock Mac. Re-sign them ad hoc (and restore Julia's REPL
