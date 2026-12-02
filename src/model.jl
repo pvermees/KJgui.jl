@@ -274,11 +274,27 @@ infer_format(folder::AbstractString, current::AbstractString) =
     any(endswith(".FIN"), readdir(folder)) ? "FIN2" : current
 
 """
+Where the instrument files may be when `folder` has none that `KJ.load` can
+read: a sentence naming the subfolders that hold files with `format`'s
+extension (KJ only reads the folder itself), or `""` if there are none.
+"""
+function subfolder_hint(folder::AbstractString, format::AbstractString)
+    ext = KJ.getExt(format)
+    subs = filter(readdir(folder)) do name
+        path = joinpath(folder, name)
+        return isdir(path) && any(contains(ext), readdir(path))
+    end
+    isempty(subs) && return ""
+    return " Its subfolder$(length(subs) > 1 ? "s" : "") " * join(subs, ", ") *
+           " hold$(length(subs) > 1 ? "" : "s") $ext files: load $(length(subs) > 1 ? "one of those" : "that") instead."
+end
+
+"""
     load!(s, folder; format)
 
 Read every instrument file in `folder`, as KJ's `loadICPdir` step does. A
-failure (usually the wrong format) is reported in the status bar and leaves the
-previous run in place.
+failure (usually the wrong format, or the data in a subfolder) is reported in
+the status bar and leaves the previous run in place.
 """
 function load!(s::Session, folder::AbstractString; format::AbstractString = s.format[])
     isdir(folder) || return report!(s, :error, "Not a folder: $folder")
@@ -286,7 +302,8 @@ function load!(s::Session, folder::AbstractString; format::AbstractString = s.fo
     run = try
         KJ.load(folder; format = format)
     catch err
-        return report!(s, :error, "Could not read $folder as $format: " * sprint(showerror, err))
+        return report!(s, :error, "Could not read $folder as $format: " * sprint(showerror, err) *
+                                  subfolder_hint(folder, format))
     end
     isempty(run) && return report!(s, :warn, "No $format files in $folder")
     s.format[] = format

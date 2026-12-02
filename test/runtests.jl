@@ -82,6 +82,17 @@ end
     KJgui.load!(s, LUHF; format = "FIN2")
     @test s.status[].level in (:error, :warn)
     @test length(s.run[]) == 81
+    # KJ only reads the folder itself: with the instrument files one level
+    # down, the status names the subfolder to load instead.
+    mktempdir() do parent
+        write(joinpath(parent, "KJ_output.csv"), "sample,ratio\nBP,1.0\n")
+        data = mkpath(joinpath(parent, "run.b"))
+        cp(joinpath(LUHF, first(readdir(LUHF))), joinpath(data, "a.csv"))
+        KJgui.load!(s, parent)
+        @test s.status[].level === :error
+        @test occursin("Its subfolder run.b holds .csv files", s.status[].message)
+        @test length(s.run[]) == 81
+    end
 
     # FIN2 has its own extension; .csv keeps the chosen format.
     @test KJgui.infer_format(LUHF, "ThermoFisher") == "ThermoFisher"
