@@ -67,13 +67,30 @@ function Warn($m) { Write-Host "warning: $m" -ForegroundColor Yellow }
 function Die($m)  { throw "KJgui installer: $m" }
 
 # Remove-Item in Windows PowerShell 5.1 fails on paths over 260 characters,
-# which the bundle's deepest files come close to; rd with \\?\ does not.
+# which the bundle's deepest files come close to; rd with \\?\ does not. rd
+# carries on past files it can't delete, so check that the folder is gone:
+# an update must not move the new app into the remains of the old one.
 function Remove-Tree($path) {
-    if (Test-Path -LiteralPath $path) { cmd /c rd /s /q "\\?\$path" }
+    if (-not (Test-Path -LiteralPath $path)) { return }
+    cmd /c rd /s /q "\\?\$path"
+    if (Test-Path -LiteralPath $path) {
+        Die "could not remove $path completely. Close KJgui if it is running, then run this again."
+    }
+}
+
+# Windows can't delete the files of a running program: stop before touching
+# the install instead of leaving half of it behind.
+function Assert-NotRunning {
+    $running = @(Get-Process -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -and $_.Path.StartsWith("$Prefix\", [StringComparison]::OrdinalIgnoreCase) })
+    if ($running.Count -gt 0) {
+        Die "KJgui is running (process $($running.Id -join ', ')). Close its window, then run this again."
+    }
 }
 
 # ── Uninstall ─────────────────────────────────────────────────────────────────
 if ($Uninstall) {
+    Assert-NotRunning
     Info "Removing KJgui from $Prefix"
     Remove-Tree $Prefix
     Remove-Item -Force -ErrorAction SilentlyContinue $Shim, $Shortcut
@@ -120,6 +137,7 @@ $installedTag = if (Test-Path $RelMark) { (Get-Content $RelMark -Raw).Trim() } e
 if (-not $Force -and (Test-Path $Launcher) -and $targetTag -and $targetTag -ne 'local' -and $installedTag -eq $targetTag) {
     Info "KJgui $installedTag is already up to date."
 } else {
+    Assert-NotRunning
     # Unpacked next to the install dir, without the archive's top folder: the
     # staged paths are only 4 characters longer than the installed ones.
     $stage   = "$Prefix.new"
