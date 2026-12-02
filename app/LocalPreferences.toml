@@ -3,6 +3,12 @@ bundler = "juliaimg"
 windowed = true
 juliaimg_precompile = true
 juliaimg_incremental = false
+# One system image with the app and everything it loads, instead of ~350
+# pkgimages: Windows checks every new DLL on first load (about 1 s each, 9
+# minutes for the pkgimages), and KJguiApp's workload is compiled into it.
+# Compiling it needs about 24 GB of memory; CI builds the macOS bundles with
+# `-D 'juliaimg_sysimg = []'` (pkgimages) on its smaller macOS runners.
+juliaimg_sysimg = ["KJguiApp"]
 juliaimg_strip_debug = true
 juliaimg_strip_docs = true
 selfsign = true

@@ -13,6 +13,7 @@ using KJgui
 import KJ
 import Makie
 import GLMakie
+using PrecompileTools: @setup_workload, @compile_workload
 
 # AppBundler's launcher starts the app as `julia --eval="using KJguiApp" -- args…`:
 # Julia invokes `Main.main` after the eval, and `main` only ends up bound in
@@ -87,8 +88,35 @@ function (@main)(args)
     return 0
 end
 
-# Type-infer the entry point into the pkgimage. This compiles code without
-# running it, so it never opens a window or needs an OpenGL context.
+# Type-infer the entry point. This compiles code without running it, so it
+# never opens a window or needs an OpenGL context.
 precompile(main, (Vector{String},))
+
+# Run what a start runs, so the bundle's system image holds its compiled code:
+# open the dashboard on a data folder, draw it, fit and draw the fit. Drawing
+# needs an OpenGL context; on a build machine without one (GitHub's macOS
+# runners) only KJgui's own workload, which never draws, gets compiled. The
+# window stays hidden: `visible` is a runtime value, so the same code runs.
+#
+# AppBundler runs this when it precompiles KJguiApp, and the system image is
+# compiled from that cache. Should it ever run in the process that writes the
+# image, every global it leaves behind would end up in the image: close all
+# screens and empty Makie's caches (fonts, texture atlases) at the end.
+@setup_workload begin
+    data = joinpath(pkgdir(KJgui), "test", "Lu-Hf")
+    @compile_workload begin
+        if isdir(data) && !isnothing(GLMakie.precompile_screen())
+            gui = KJgui.run_gui(; path = data, display = false)
+            gui.screen = display(gui.fig; visible = false)
+            Makie.colorbuffer(gui.fig)
+            KJgui.tag!(gui.session, 1, "BP")
+            wait(KJgui.process!(gui.session))
+            Makie.colorbuffer(gui.fig)
+            close(gui.screen)
+        end
+        GLMakie.closeall()
+        Makie.cleanup_globals()
+    end
+end
 
 end

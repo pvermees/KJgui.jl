@@ -2,7 +2,7 @@
 
 julia_version = "1.12.7"
 manifest_format = "2.0"
-project_hash = "e6f8f98c018357a98bbea1f45233ba6a7d38b0b3"
+project_hash = "da44887db7afe57997a215b3373ace6017517667"
 
 [[deps.ADTypes]]
 deps = ["PrecompileTools"]
@@ -1034,7 +1034,7 @@ uuid = "2eef9ca3-af0c-42e0-b773-62fdacf1adee"
 version = "0.9.0"
 
 [[deps.KJguiApp]]
-deps = ["ComputePipeline", "GLMakie", "KJ", "KJgui", "Makie"]
+deps = ["ComputePipeline", "GLMakie", "KJ", "KJgui", "Makie", "PrecompileTools"]
 path = "."
 uuid = "e82f2403-678d-444b-b70f-dc94791fbe2f"
 version = "0.9.0"
