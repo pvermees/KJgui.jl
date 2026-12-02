@@ -24,12 +24,17 @@ option_index(options, value) = findfirst(==(value), options)
 
 """
 A Menu over `options` preselecting `current`, calling `f(choice)` when the user
-picks a different option.
+picks a different option than the one selected.
 """
 function choice_menu!(f, pos, options, current; searchable = false, kwargs...)
     menu = Menu(pos; options, default = option_index(options, current), searchable, kwargs...)
+    # Compare with the last choice, not with `current`: menus that outlive one
+    # pick (the sidebar's and the panels') must react when the user goes back
+    # to the option they started with.
+    selected = Ref{Any}(current)
     on(menu.selection) do choice
-        (isnothing(choice) || choice == current) && return
+        (isnothing(choice) || choice == selected[]) && return
+        selected[] = choice
         f(choice)
     end
     return menu

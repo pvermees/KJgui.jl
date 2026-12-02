@@ -78,16 +78,20 @@ function build!(p::GroupPicker, layout)
     Label(scope[1, 2], "all $n analyses named \"$prefix…\""; fontsize = 12, halign = :left)
     hint!(layout[2, 1], "Grouped by name prefix, or under the reference material's " *
                         "name when only this analysis is tagged.")
-    options = reference_materials(s.config[].name)
-    for (i, rm) in enumerate(options)
-        action_button!(layout[i + 2, 1], rm; width = 300, height = 26) do
+    # Two columns: in one, the 18 reference materials of a geochronology method
+    # overflow the dialog's maximum height, and the dialog doesn't scroll.
+    buttons = GridLayout(layout[3, 1])
+    for (i, rm) in enumerate(reference_materials(s.config[].name))
+        row, col = fldmod1(i, 2)
+        action_button!(buttons[row, col], rm; width = 170, height = 26) do
             tag!(s, p.row[], rm; scope = p.all_with_prefix[] ? :prefix : :single)
             close!(p)
         end
     end
+    colgap!(buttons, 6)
+    rowgap!(buttons, 3)
     if samp.group != SAMPLE_GROUP
-        action_button!(layout[length(options) + 3, 1], "untag (back to \"sample\")";
-                       width = 300, height = 26) do
+        action_button!(layout[4, 1], "untag (back to \"sample\")"; width = 346, height = 26) do
             untag!(s, p.row[]; scope = p.all_with_prefix[] ? :group : :single)
             close!(p)
         end
