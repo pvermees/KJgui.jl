@@ -279,8 +279,11 @@ end
 
 end # module
 
+# Outside the `if`: a macro in a block is expanded before the block runs.
+using Test
+
 if abspath(PROGRAM_FILE) == @__FILE__
-    using .KJguiWalkthrough, Test
+    using .KJguiWalkthrough
     @testset "KJgui GUI walkthroughs" begin
         walkthrough_luhf(joinpath(@__DIR__, "..", "Lu-Hf"))
         for arg in ARGS
