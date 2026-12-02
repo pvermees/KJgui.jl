@@ -17,6 +17,19 @@ function window_edges(samp::KJ.Sample, wins)
 end
 
 """
+Let a recipe's `sample` argument switch between `nothing` and a `KJ.Sample`.
+The compute graph fixes a node's type at its first value: the dashboard creates
+its plots before any data is loaded, so without this the first loaded analysis
+(or the `nothing` after clearing) fails to convert.
+"""
+function allow_missing_sample!(p)
+    T = Union{Nothing, KJ.Sample}
+    Makie.ComputePipeline.set_type!(p.attributes[:converted], Tuple{T}, true)
+    Makie.ComputePipeline.set_type!(p.attributes[:sample], T, true)
+    return p
+end
+
+"""
 Shaded blank and signal windows and the t0 line, shared by the time-resolved
 recipes. Reads the `sample` input and the window colour attributes.
 """
@@ -161,6 +174,7 @@ Makie.convert_arguments(::Type{<:SamplePlot}, s::KJ.Sample) = (s,)
 Makie.convert_arguments(::Type{<:SamplePlot}, ::Nothing) = (nothing,)
 
 function Makie.plot!(p::SamplePlot)
+    allow_missing_sample!(p)
     windows_and_t0!(p)
     map!(p, [:sample, :channels], :columns) do samp, chans
         isnothing(samp) && return ChannelColumn[]
@@ -235,6 +249,7 @@ Makie.convert_arguments(::Type{<:RatioPlot}, s::KJ.Sample) = (s,)
 Makie.convert_arguments(::Type{<:RatioPlot}, ::Nothing) = (nothing,)
 
 function Makie.plot!(p::RatioPlot)
+    allow_missing_sample!(p)
     windows_and_t0!(p)
     map!(p, [:sample, :numerators, :denominator], :columns) do samp, nums, den
         isnothing(samp) && return RatioColumn[]
@@ -367,6 +382,7 @@ corrected(m::KJ.Gmethod, fit::KJ.Gfit) = (m, fit)
 corrected(m, fit) = (nothing, nothing)
 
 function Makie.plot!(p::BiPlot)
+    allow_missing_sample!(p)
     map!(p, [:sample, :x_numerator, :y_numerator, :denominator, :method, :fit],
          [:points, :rows, :outlier]) do samp, xnum, ynum, den, m, fit
         isnothing(samp) && return (Point2f[], Int[], Bool[])

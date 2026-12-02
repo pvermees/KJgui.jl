@@ -93,7 +93,8 @@ end
 precompile(main, (Vector{String},))
 
 # Run what a start runs, so the bundle's system image holds its compiled code:
-# open the dashboard on a data folder, draw it, fit and draw the fit. Drawing
+# open the empty dashboard (as from the Start Menu), draw it, load a data
+# folder, draw it, fit and draw the fit. Drawing
 # needs an OpenGL context; on a build machine without one (GitHub's macOS
 # runners) only KJgui's own workload, which never draws, gets compiled. The
 # window stays hidden: `visible` is a runtime value, so the same code runs.
@@ -106,8 +107,10 @@ precompile(main, (Vector{String},))
     data = joinpath(pkgdir(KJgui), "test", "Lu-Hf")
     @compile_workload begin
         if isdir(data) && !isnothing(GLMakie.precompile_screen())
-            gui = KJgui.run_gui(; path = data, display = false)
+            gui = KJgui.run_gui(; display = false)
             gui.screen = display(gui.fig; visible = false)
+            Makie.colorbuffer(gui.fig)
+            KJgui.load!(gui.session, data)
             Makie.colorbuffer(gui.fig)
             KJgui.tag!(gui.session, 1, "BP")
             wait(KJgui.process!(gui.session))

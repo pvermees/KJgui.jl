@@ -514,6 +514,14 @@ end
     @test d.signals.title.text[] == "no data loaded"
     d.buttons[:process].clicks[] += 1
     @test occursin("Load a data folder", d.session.status[].message)
+    # The plots were created without a sample: loading data into them, and
+    # clearing it again, must redraw.
+    KJgui.load!(d.session, LUHF)
+    Makie.colorbuffer(d.fig)
+    @test startswith(d.signals.title.text[], "1/81")
+    KJgui.clear!(d.session)
+    Makie.colorbuffer(d.fig)
+    @test d.signals.title.text[] == "no data loaded"
 end
 
 @testset "dashboard: plot interactions" begin
