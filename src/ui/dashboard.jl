@@ -4,11 +4,12 @@
 """
 Everything `run_gui` builds. `session` is the model; the panels and dialogs are
 exposed for scripting and tests. `screen` is the window (`nothing` when built
-without displaying).
+without displaying). `dialogs` provides the folder to load and the export path.
 """
 mutable struct Dashboard
     fig::Figure
     session::Session
+    dialogs::FileDialogs
     right::GridLayout
     table::Table
     signals::SignalPanel
@@ -37,11 +38,12 @@ function method_summary(cfg::MethodConfig)
 end
 
 """
-    Dashboard(s::Session; size = (1700, 1050))
+    Dashboard(s::Session; size = (1700, 1050), dialogs = NativeDialogs())
 
-Build the dashboard figure for `s` without displaying it.
+Build the dashboard figure for `s` without displaying it. `dialogs` answers
+"Load data folder…" and "Export results…" (see [`FileDialogs`](@ref)).
 """
-function Dashboard(s::Session; size = (1700, 1050))
+function Dashboard(s::Session; size = (1700, 1050), dialogs::FileDialogs = NativeDialogs())
     fig = Figure(; size, backgroundcolor = RGBf(0.98, 0.98, 0.97))
     sidebar = fig[1, 1] = GridLayout(; valign = :top)
     middle = fig[1, 2] = GridLayout()
@@ -89,7 +91,7 @@ function Dashboard(s::Session; size = (1700, 1050))
     on(f -> f == format_menu.selection[] || (format_menu.i_selected = option_index(DATA_FORMATS, f)),
        s.format)
     buttons[:load] = action_button!(sidebar[3, 1], "Load data folder…"; width) do
-        folder = pick_folder()
+        folder = pick_folder(dialogs)
         isnothing(folder) || load!(s, folder)
     end
     Label(sidebar[4, 1], lift(f -> isempty(f) ? "(no folder)" : basename(rstrip(f, '/')), s.folder);
@@ -112,13 +114,13 @@ function Dashboard(s::Session; size = (1700, 1050))
     buttons[:export] = action_button!(sidebar[14, 1], "Export results…"; width) do
         problem = export_problem(s)
         isnothing(problem) || return report!(s, :warn, problem)
-        path = pick_save_path(s.method[] isa KJ.Gmethod ? "csv,json" : "csv")
+        path = pick_save_path(dialogs, s.method[] isa KJ.Gmethod ? "csv,json" : "csv")
         isnothing(path) || export_results(s, path)
     end
     buttons[:clear] = action_button!(() -> clear!(s), sidebar[15, 1], "Clear"; width)
     rowgap!(sidebar, 6)
 
-    dashboard = Dashboard(fig, s, right, table, signals, ratios, biplot, buttons, format_menu, status,
+    dashboard = Dashboard(fig, s, dialogs, right, table, signals, ratios, biplot, buttons, format_menu, status,
                           method_dialog, references, channels_dialog, interferences, options,
                           add_ratio[], group_picker, processing, nothing)
     onany((_...) -> layout_modes!(dashboard), s.method, ratios.defs, ratios.combined,
@@ -150,17 +152,18 @@ function layout_modes!(d::Dashboard)
 end
 
 """
-    run_gui(; path = nothing, format = "Agilent", display = true) -> Dashboard
+    run_gui(; path = nothing, format = "Agilent", display = true, dialogs = NativeDialogs()) -> Dashboard
 
 Open the KJ dashboard, loading the instrument files in `path` if given. Start
-Julia with `--threads=auto` so processing runs beside the window.
+Julia with `--threads=auto` so processing runs beside the window. `dialogs`
+answers the folder and export buttons (see [`FileDialogs`](@ref)).
 """
 function run_gui(; path::Union{Nothing, AbstractString} = nothing, format::AbstractString = "Agilent",
-                 display::Bool = true)
+                 display::Bool = true, dialogs::FileDialogs = NativeDialogs())
     set_theme!(colors = Makie.derive_colors(accent = RGBf(0.16, 0.52, 0.46)))
     s = Session(; format)
     isnothing(path) || load!(s, path)
-    d = Dashboard(s)
+    d = Dashboard(s; dialogs)
     display && (d.screen = Base.display(d.fig))
     return d
 end

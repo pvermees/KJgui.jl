@@ -3,6 +3,9 @@ using KJgui: Session, MethodConfig, CONCENTRATION, SAMPLE_GROUP
 
 GLMakie.activate!(visible = false)
 
+# Click-through walkthroughs of the whole dashboard (test/gui/walkthrough.jl).
+include(joinpath("gui", "walkthrough.jl"))
+
 const LUHF = joinpath(@__DIR__, "Lu-Hf")
 const ICAP = joinpath(pkgdir(KJ), "test", "data", "iCap")
 
@@ -577,6 +580,10 @@ end
     pick = Makie.interactions(bax)[:toggle_outlier][2]
     pick(event(MouseEventTypes.leftdoubleclick, pts[k][1], pts[k][2]), bax)
     @test samp.dat.outlier[d.biplot.plot.rows[][k]]
+end
+
+@testset "GUI walkthrough" begin
+    KJguiWalkthrough.walkthrough_luhf(LUHF)
 end
 
 end
