@@ -265,13 +265,16 @@ function adapt(cfg::MethodConfig, run::AbstractVector{KJ.Sample})
                 groups = Dict{String, String}(), roles = Dict{String, Symbol}())
 end
 
+"Whether `folder` holds FIN2 files, the one format with its own extension."
+is_fin2(folder::AbstractString) = any(endswith(".FIN"), readdir(folder))
+
 """
 Guess the file format of the instrument files in `folder`: FIN2 has its own
 extension, while `.csv` can be Agilent or ThermoFisher, in which case `current`
 is kept.
 """
 infer_format(folder::AbstractString, current::AbstractString) =
-    any(endswith(".FIN"), readdir(folder)) ? "FIN2" : current
+    is_fin2(folder) ? "FIN2" : current
 
 """
 Where the instrument files may be when `folder` has none that `KJ.load` can
@@ -313,6 +316,43 @@ function load!(s::Session, folder::AbstractString; format::AbstractString = s.fo
     s.current[] = 1
     report!(s, :info, "Loaded $(length(run)) analyses from $(basename(rstrip(folder, '/')))")
     return
+end
+
+"""
+    update!(s)
+
+Read the loaded folder again for analyses added since (KJ's `refresh`). The
+analyses already loaded keep their windows, outliers and groups; a new one
+joins the group named for its prefix if there is one. The fit is dropped,
+since it does not cover the new analyses.
+"""
+function update!(s::Session)
+    folder = s.folder[]
+    isempty(folder) && return report!(s, :warn, "Load a data folder first.")
+    run = try
+        KJ.load(folder; format = s.format[])
+    catch err
+        return report!(s, :error, "Could not read $folder again: " * sprint(showerror, err))
+    end
+    loaded = Dict((samp.sname, samp.datetime) => samp for samp in s.run[])
+    groups = s.config[].groups
+    added = 0
+    for (i, samp) in enumerate(run)
+        old = get(loaded, (samp.sname, samp.datetime), nothing)
+        if isnothing(old)
+            added += 1
+            prefix = name_prefix(samp.sname)
+            haskey(groups, prefix) && (samp.group = prefix)
+        else
+            run[i] = old
+        end
+    end
+    on_screen = s.sample[]
+    s.run[] = run
+    i = findfirst(x -> x === on_screen, run)
+    s.current[] = isnothing(i) ? 1 : i
+    return report!(s, :info, added == 0 ? "No new analyses in $(basename(rstrip(folder, '/')))." :
+                             "Added $added new analys$(added == 1 ? "is" : "es").")
 end
 
 "Forget the data, the configuration and the fit (KJ's `clear`)."
@@ -383,10 +423,14 @@ reference material, which the Re-Os workflow needs.
 group_label(sname::AbstractString, rm::AbstractString, scope::Symbol) =
     scope === :prefix ? name_prefix(sname) : String(rm)
 
-"Analysis name without its trailing run number: `\"BP - 01\"` → `\"BP - \"`."
+"""
+Analysis name without its trailing run number, which may be in brackets:
+`"BP - 01"` → `"BP - "`, `"MDC (2)"` → `"MDC ("`. A name without one is its own
+prefix.
+"""
 function name_prefix(sname::AbstractString)
-    prefix = rstrip(isdigit, sname)
-    return isempty(prefix) ? String(sname) : String(prefix)
+    m = match(r"^(.*?)\d+[\)\]]?\s*$", sname)
+    return isnothing(m) || isempty(m[1]) ? String(sname) : String(m[1])
 end
 
 "Indices of the analyses whose name starts with `prefix`."
@@ -533,31 +577,57 @@ fit_warning(fit::KJ.Gfit) = all(iszero, fit.covmat) ?
 fit_warning(::KJ.Cfit) = nothing
 
 """
-Results table for export: averaged isotope ratios per analysis for
-geochronology (`KJ.averat`), mean concentrations for concentration mode.
+What an export writes: `AnalysisResults()` is KJ's `export` menu, averaged
+ratios or concentrations; `InternalIsochrons()` is the export of the TUI's
+"Internal isochrons" menu, one internal isochron age per analysis.
 """
-results(run, m::KJ.Gmethod, fit::KJ.Gfit) = KJ.averat(run, m, fit)
-results(run, m::KJ.Cmethod, fit::KJ.Cfit) = KJ.concentrations(run, m, fit)
+abstract type ExportTable end
+struct AnalysisResults <: ExportTable end
+struct InternalIsochrons <: ExportTable end
 
-"Why the results cannot be exported, or `nothing` if they can."
-function export_problem(s::Session)
+"""
+Table to export: averaged isotope ratios per analysis for geochronology
+(`KJ.averat`), mean concentrations for concentration mode, or the age and
+initial ratio of each analysis's internal isochron (`KJ.internochron`).
+"""
+results(run, m::KJ.Gmethod, fit::KJ.Gfit, ::AnalysisResults) = KJ.averat(run, m, fit)
+results(run, m::KJ.Cmethod, fit::KJ.Cfit, ::AnalysisResults) = KJ.concentrations(run, m, fit)
+results(run, m::KJ.Gmethod, fit::KJ.Gfit, ::InternalIsochrons) = KJ.internochron(run, m, fit)
+
+"Why the table cannot be exported, or `nothing` if it can."
+function export_problem(s::Session, ::AnalysisResults = AnalysisResults())
     isnothing(s.fit[]) && return "Process the data before exporting."
     s.method[] isa KJ.Cmethod && isnan(s.config[].internal_concentration) &&
         return "Set the internal standard's concentration (Method…) to compute concentrations."
     return nothing
 end
 
-"""
-    export_results(s, path)
+function export_problem(s::Session, ::InternalIsochrons)
+    s.method[] isa KJ.Cmethod && return "Internal isochrons need a geochronology method."
+    isnothing(s.fit[]) && return "Process the data before exporting."
+    return nothing
+end
 
-Write the results to `path`: a `.json` path writes an IsoplotR file
-(geochronology only), anything else a `.csv` table, as KJ's `export` menu does.
+"File types the save dialog offers: IsoplotR's `.json` only for geochronology results."
+save_filter(m::KJ.Gmethod, ::AnalysisResults) = "csv,json"
+save_filter(m, ::ExportTable) = "csv"
+
+"Whether `path` asks for an IsoplotR file rather than a `.csv` table."
+isoplotr_json(path, m::KJ.Gmethod, ::AnalysisResults) = lowercase(splitext(path)[2]) == ".json"
+isoplotr_json(path, m, ::ExportTable) = false
+
 """
-function export_results(s::Session, path::AbstractString)
-    problem = export_problem(s)
+    export_results(s, path, table = AnalysisResults())
+
+Write `table` to `path`: for the analysis results a `.json` path writes an
+IsoplotR file (geochronology only), anything else a `.csv` table, as KJ's
+`export` menu does. The internal isochrons are always a `.csv` table.
+"""
+function export_results(s::Session, path::AbstractString, what::ExportTable = AnalysisResults())
+    problem = export_problem(s, what)
     isnothing(problem) || return report!(s, :warn, problem)
-    table = results(s.run[], s.method[], s.fit[])
-    if lowercase(splitext(path)[2]) == ".json" && s.method[] isa KJ.Gmethod
+    table = results(s.run[], s.method[], s.fit[], what)
+    if isoplotr_json(path, s.method[], what)
         KJ.export2IsoplotR(table, s.method[]; fname = path)
     else
         path = splitext(path)[2] == "" ? path * ".csv" : path

@@ -29,7 +29,7 @@ picks a different option than the one selected.
 function choice_menu!(f, pos, options, current; searchable = false, kwargs...)
     menu = Menu(pos; options, default = option_index(options, current), searchable, kwargs...)
     # Compare with the last choice, not with `current`: menus that outlive one
-    # pick (the sidebar's and the panels') must react when the user goes back
+    # pick (the format prompt's and the panels') must react when the user goes back
     # to the option they started with.
     selected = Ref{Any}(current)
     on(menu.selection) do choice

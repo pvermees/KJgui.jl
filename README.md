@@ -62,19 +62,23 @@ run_gui()                          # pick a folder with "Load data folder…"
 run_gui(path = "path/to/data")     # or open one directly
 ```
 
-The sidebar follows the order of KJ's own menu:
+The buttons above the table load and label the data, the method's buttons
+below them configure it, and Process and the exports sit under the table:
 
-1. **Data**: choose the instrument format (Agilent, ThermoFisher, FIN2) and load
-   a folder with one file per analysis.
-2. **Method**: the decay system and the channel of each isotope (P, D, d), with
-   the isotope a channel measures when it stands in for another (Hf178 for
-   Hf177), or concentration mode with its internal standard and that element's
-   concentration in the unknowns (from a mineral's stoichiometry or in wt%).
-3. **Reference materials**: click an analysis' *group* cell to tag it, either
-   together with every analysis sharing its name prefix or on its own.
-   **References…** lists the tagged groups and what each is used for:
-   fractionation standard, mass-bias standard, or neither (reference glasses
-   default to neither).
+1. **Load data folder…** reads a folder with one file per analysis, asking for
+   the instrument format (Agilent, ThermoFisher; FIN2 is recognised by its
+   files). **Update** reads the folder again for analyses added since, keeping
+   the edits to those already loaded. **Clear** starts over.
+2. **Reference materials**: click an analysis' *group* cell to tag it, either
+   together with every analysis sharing its name prefix (`BP - 01`, `MDC (2)`)
+   or on its own. **References…** lists the tagged groups and what each is used
+   for: fractionation standard, mass-bias standard, or neither (reference
+   glasses default to neither).
+3. **Method** (the button naming it): the decay system and the channel of each
+   isotope (P, D, d), with the isotope a channel measures when it stands in for
+   another (Hf178 for Hf177), or concentration mode with its internal standard
+   and that element's concentration in the unknowns (from a mineral's
+   stoichiometry or in wt%).
 4. **Interferences…**: isobaric corrections per isotope, poly-isotopic through
    a proxy channel or mono-isotopic through a metal/oxide pair. The ratio KJ will
    apply is shown and checked against IsoplotR's constants, and pairings that
@@ -83,14 +87,19 @@ The sidebar follows the order of KJ's own menu:
 5. **Options…**: polynomial orders of the blank, drift and down-hole fits, and
    the pulse/analog cutoff.
 6. **Process**, then **Export results…** as `.csv` (averaged ratios, or
-   concentrations) or as an IsoplotR `.json`.
+   concentrations) or as an IsoplotR `.json`. **Export internal isochrons…**
+   writes the age and initial ratio of every analysis's internal isochron to a
+   `.csv`, like the TUI's "Internal isochrons" export.
 
 On the plots, drag the blank and signal window edges or the t0 line,
-Ctrl-drag to add a window, and double-click a point to flag it as an outlier.
-**Channels…** chooses which count rates are drawn, **+ ratio plot** adds ratio
-panels, and the isochron shows raw count ratios before processing and the fitted
-internal isochron with its age afterwards (or the Tera-Wasserburg concordia for
-U-Pb).
+Ctrl-drag to add a window, click a window and press Delete to remove it, and
+double-click a point to flag it as an outlier. **Channels…** chooses which
+count rates are drawn, **+ heatbars** shows them as one bar per channel whose
+opacity is the count rate above the blank, **+ ratio plot** adds ratio panels,
+and the internal isochron panel shows raw count ratios before processing.
+Afterwards it shows KJ's internal isochron (`KJ.internochron`) with its age,
+drawn like the TUI's plot: from the origin, with the concordia for U-Pb. For
+U-Pb, the "Concordia" view zooms to the points instead.
 
 ## Scripting
 

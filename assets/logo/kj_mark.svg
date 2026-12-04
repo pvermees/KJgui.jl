@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024px" height="1024px" viewBox="0 0 1932 1928">
+<rect width="1932" height="1928" fill="white"/>
+<path d="M505,10 H25 V1918 H505 V1748 H195 V180 H505 Z" fill="#2C3E50"/>
+<path d="M1427,10 H1907 V1918 H1427 V1748 H1737 V180 H1427 Z" fill="#2C3E50"/>
+
+<text x="965" y="1300" text-anchor="middle" font-family="Liberation Sans, Arial, Helvetica, sans-serif" font-weight="bold" font-size="1000" fill="#1F4E79">KJ</text>
+</svg>

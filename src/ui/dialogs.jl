@@ -312,13 +312,44 @@ function build!(d::OptionsDialog, layout)
 end
 
 """
+Asks for the instrument file format after a folder is picked (KJ's `format`
+menu), then loads the folder in it. `.csv` files can be Agilent or
+ThermoFisher, so the folder alone does not tell; the last format used is
+marked.
+"""
+struct FormatDialog <: Dialog
+    modal::Modal
+    session::Session
+    folder::Base.RefValue{String}
+end
+
+FormatDialog(fig::Figure, s::Session) =
+    FormatDialog(Modal(fig; title = "Data format", min_size = (360, 90)), s, Ref(""))
+
+"Ask for the format of the files in `folder`."
+Makie.open!(d::FormatDialog, folder::AbstractString) = (d.folder[] = folder; open!(d))
+
+function build!(d::FormatDialog, layout)
+    s, folder = d.session, d.folder[]
+    Label(layout[1, 1:length(DATA_FORMATS)], "Format of the files in $(basename(rstrip(folder, ['/', '\\'])))";
+          halign = :left, tellwidth = false)
+    for (i, format) in enumerate(DATA_FORMATS)
+        button = Button(layout[2, i]; label = format, width = 110,
+                        font = format == s.format[] ? :bold : :regular)
+        on(_ -> (close!(d); load!(s, folder; format)), button.clicks)
+    end
+    rowgap!(layout, 10)
+    return
+end
+
+"""
 Shown while `KJ.process!` runs: the modal's backdrop stops all input, since the
 fit writes the outlier flags the plots draw, and the spinner sits above it.
 There is nothing to close, so it has no header.
 """
 function processing_modal!(fig::Figure, busy::Observable{Bool})
     modal = Modal(fig; header_height = 0, contentpadding = 18, min_size = (230, 76),
-                  max_size = (230, 76), dismiss_on_backdrop_click = false)
+                  max_size = (230, 76), dismiss_on_backdrop_click = false, dismiss_on_escape = false)
     spinner = Ref{Makie.Spinner}()
     replace_content!(modal) do sf
         spinner[] = Makie.Spinner(sf.layout[1, 1]; message = "Processing…", fontsize = 16)

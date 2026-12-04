@@ -12,28 +12,22 @@ table_data(run) = Dict{Symbol, Any}(
 """
     sample_table!(pos, s; row_height, header_height) -> Table
 
-The run as a table. Selecting a row puts that analysis on screen; the selection
-follows `s.current` when it changes elsewhere (prev/next), scrolling the row
-into view. The visible row count follows the space the layout gives the table.
+The run as a table, with as many rows as fit the space the layout gives it and
+a scrollbar for the rest. Selecting a row puts that analysis on screen; the
+selection follows `s.current` when it changes elsewhere (prev/next), scrolling
+the row into view.
 """
 function sample_table!(pos, s::Session; row_height = 22, header_height = 28)
     table = Table(pos; data = table_data(s.run[]), column_names = TABLE_COLUMNS,
                   column_widths = Float32[40, 140, 170, 110], sortable = false,
                   cell = (; height = row_height, fontsize = 11),
                   header = (; height = header_height, fontsize = 12),
-                  max_visible_rows = 20, tellheight = false, valign = :top)
+                  max_visible_rows = Makie.automatic, tellheight = false, valign = :top)
     on(run -> (table.data = table_data(run)), s.run)
-    # The cell the layout offers, not the table's own (row-count sized) box.
-    on(table.layoutobservables.suggestedbbox) do bb
-        n = max(4, floor(Int, (height(bb) - header_height) / row_height))
-        table.max_visible_rows[] == n || (table.max_visible_rows = n)
-    end
     on(sel -> isnothing(sel) || select!(s, sel.idx), table.selection)
     on(s.current) do i
         table.i_selected[] == i || (table.i_selected = i)
-        rows = table.max_visible_rows[]
-        offset = table.scroll_offset[]
-        (i <= offset || i > offset + rows) && (table.scroll_offset = clamp(i - 1, 0, max(length(s.run[]) - rows, 0)))
+        scroll_to!(table, i)
     end
     return table
 end
