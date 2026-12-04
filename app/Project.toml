@@ -26,7 +26,8 @@ KJgui = {path = ".."}
 KJ = {url = "https://github.com/SimonDanisch/KJ.jl", rev = "sd/fixes-for-kjgui"}
 ComputePipeline = {url = "https://github.com/MakieOrg/Makie.jl", rev = "sd/breaking-gui", subdir = "ComputePipeline"}
 GLMakie = {url = "https://github.com/MakieOrg/Makie.jl", rev = "sd/breaking-gui", subdir = "GLMakie"}
-Makie = {url = "https://github.com/MakieOrg/Makie.jl", rev = "sd/breaking-gui", subdir = "Makie"}
+# The tested GUI fixes for the experimental Windows bundle.
+Makie = {url = "https://github.com/MakieOrg/Makie.jl", rev = "a112f90b4436043218557e89d7724b435821a1fe", subdir = "Makie"}
 
 [compat]
 PrecompileTools = "1"
