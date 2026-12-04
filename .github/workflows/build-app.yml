@@ -81,7 +81,25 @@ jobs:
         with:
           version: '1.12'
 
+      # Julia's default depot is on C:, where the pagefile also lives.
+      # Keep the depot and AppBundler's temporary files on a roomier drive.
+      - name: Prepare Windows build storage
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: |
+          $drives = Get-PSDrive -PSProvider FileSystem |
+            Where-Object { $_.Root -match '^[A-Za-z]:\\$' -and $_.Free -gt 0 } |
+            Sort-Object Free -Descending
+          $drives | Format-Table Name, Free, Used
+          $root = ($drives | Select-Object -First 1).Root
+          $staging = Join-Path $root 'kjgui-tmp'
+          $depot = Join-Path $root 'kjgui-depot'
+          New-Item -ItemType Directory -Force -Path $staging, $depot | Out-Null
+          "TMP=$staging", "TEMP=$staging", "JULIA_DEPOT_PATH=$depot;" >> $env:GITHUB_ENV
+
       - uses: julia-actions/cache@v2
+        # Existing Windows caches were saved at the old C: depot path.
+        if: matrix.os != 'windows'
 
       # Mesa's software OpenGL for GLMakie under Xvfb: during the build it lets
       # the precompile workloads of GLMakie and KJguiApp draw (baking the
@@ -125,21 +143,6 @@ jobs:
 
       - name: Instantiate app project
         run: julia --project=app -e 'using Pkg; Pkg.instantiate()'
-
-      # AppBundler unpacks Julia and stages the system image under tempdir().
-      # Use a short path on the drive with the most free space after setup.
-      - name: Prepare Windows bundle staging
-        if: matrix.os == 'windows'
-        shell: pwsh
-        run: |
-          $drives = Get-PSDrive -PSProvider FileSystem |
-            Where-Object { $_.Root -match '^[A-Za-z]:\\$' -and $_.Free -gt 0 } |
-            Sort-Object Free -Descending
-          $drives | Format-Table Name, Free, Used
-          $staging = Join-Path ($drives | Select-Object -First 1).Root 'kjgui-tmp'
-          New-Item -ItemType Directory -Force $staging | Out-Null
-          Write-Host "Staging the Windows bundle under $staging"
-          "TMP=$staging", "TEMP=$staging" >> $env:GITHUB_ENV
 
       # app/meta/build.jl snapshots the checkout into app/build/source and runs
       # `AppBundler build` on it; the bundle lands in app/build/out.
@@ -229,6 +232,7 @@ jobs:
           $env:USERPROFILE = Join-Path $env:RUNNER_TEMP 'smoke-home'
           $env:LOCALAPPDATA = Join-Path $env:USERPROFILE 'AppData\Local'
           $env:APPDATA = Join-Path $env:USERPROFILE 'AppData\Roaming'
+          Remove-Item Env:JULIA_DEPOT_PATH
           New-Item -ItemType Directory -Force -Path $env:LOCALAPPDATA, $env:APPDATA | Out-Null
           $env:KJGUI_TARBALL = (Get-ChildItem app\build\out\*.tar.gz | Select-Object -First 1).FullName
           $env:KJGUI_NORUN = '1'
@@ -249,6 +253,7 @@ jobs:
           $env:USERPROFILE = Join-Path $env:RUNNER_TEMP 'smoke-home'
           $env:LOCALAPPDATA = Join-Path $env:USERPROFILE 'AppData\Local'
           $env:APPDATA = Join-Path $env:USERPROFILE 'AppData\Roaming'
+          Remove-Item Env:JULIA_DEPOT_PATH
           $env:USER_DATA = Join-Path $env:LOCALAPPDATA 'KJgui'
           & (Join-Path $env:LOCALAPPDATA 'KJgui-bin\kjgui.cmd') --smoke (Join-Path $env:GITHUB_WORKSPACE 'test\Lu-Hf')
           exit $LASTEXITCODE
