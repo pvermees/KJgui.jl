@@ -96,6 +96,8 @@ jobs:
           $depot = Join-Path $root 'kjgui-depot'
           New-Item -ItemType Directory -Force -Path $staging, $depot | Out-Null
           "TMP=$staging", "TEMP=$staging", "JULIA_DEPOT_PATH=$depot;" >> $env:GITHUB_ENV
+          # Limit LLVM's peak memory for the Windows system image.
+          "JULIA_IMAGE_THREADS=1" >> $env:GITHUB_ENV
 
       - uses: julia-actions/cache@v2
         # Existing Windows caches were saved at the old C: depot path.
@@ -147,6 +149,7 @@ jobs:
       # app/meta/build.jl snapshots the checkout into app/build/source and runs
       # `AppBundler build` on it; the bundle lands in app/build/out.
       - name: Build bundle
+        timeout-minutes: ${{ matrix.os == 'windows' && 50 || 360 }}
         run: >
           ${{ matrix.xvfb && 'xvfb-run -a -s ''-screen 0 1024x768x24''' || '' }}
           julia --project=app/meta app/meta/build.jl
