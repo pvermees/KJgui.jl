@@ -32,6 +32,10 @@ on:
         required: false
         default: ''
         type: string
+      windows_only:
+        description: 'Build only the Windows x86_64 bundle'
+        default: false
+        type: boolean
 
 concurrency:
   group: build-app-${{ github.ref }}
@@ -59,28 +63,16 @@ jobs:
         # image: compiling it needs about 24 GB of memory, the macOS runners
         # have 7 and 14 GB, and macOS doesn't check each new library on first
         # load the way Windows does.
-        include:
-          - runner: macos-latest
-            os: macos
-            arch: aarch64
-            build_args: "-D 'juliaimg_sysimg = []'"
-          - runner: macos-15-intel
-            os: macos
-            # `x86_64`, not `x64`: `--target-arch` goes to Julia's
-            # BinaryPlatforms.MacOS(arch), which only accepts x86_64/aarch64.
-            arch: x86_64
-            build_args: "-D 'juliaimg_sysimg = []'"
-          - runner: ubuntu-latest
-            os: linux
-            arch: x86_64
-            xvfb: true
-          - runner: ubuntu-24.04-arm
-            os: linux
-            arch: aarch64
-            xvfb: true
-          - runner: windows-latest
-            os: windows
-            arch: x86_64
+        include: >-
+          ${{ fromJSON(inputs.windows_only
+            && '[{"runner":"windows-latest","os":"windows","arch":"x86_64"}]'
+            || '[
+              {"runner":"macos-latest","os":"macos","arch":"aarch64","build_args":"-D ''juliaimg_sysimg = []''"},
+              {"runner":"macos-15-intel","os":"macos","arch":"x86_64","build_args":"-D ''juliaimg_sysimg = []''"},
+              {"runner":"ubuntu-latest","os":"linux","arch":"x86_64","xvfb":true},
+              {"runner":"ubuntu-24.04-arm","os":"linux","arch":"aarch64","xvfb":true},
+              {"runner":"windows-latest","os":"windows","arch":"x86_64"}
+            ]') }}
 
     steps:
       - uses: actions/checkout@v4
@@ -250,6 +242,7 @@ jobs:
         with:
           name: kjgui-${{ matrix.os }}-${{ matrix.arch }}
           path: app/build/out/*.tar.gz
+          if-no-files-found: error
           retention-days: 14
 
   upload:
@@ -270,9 +263,9 @@ jobs:
       - name: Create release (tag pushes) and upload bundles
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ inputs.upload_tag || github.ref_name }}
         run: |
           set -euo pipefail
-          TAG_NAME="${{ github.event.inputs.upload_tag || github.ref_name }}"
           echo "Uploading to release: $TAG_NAME"
 
           if ! gh release view "$TAG_NAME" > /dev/null 2>&1; then
