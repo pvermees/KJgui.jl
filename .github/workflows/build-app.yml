@@ -126,6 +126,21 @@ jobs:
       - name: Instantiate app project
         run: julia --project=app -e 'using Pkg; Pkg.instantiate()'
 
+      # AppBundler unpacks Julia and stages the system image under tempdir().
+      # Use a short path on the drive with the most free space after setup.
+      - name: Prepare Windows bundle staging
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: |
+          $drives = Get-PSDrive -PSProvider FileSystem |
+            Where-Object { $_.Root -match '^[A-Za-z]:\\$' -and $_.Free -gt 0 } |
+            Sort-Object Free -Descending
+          $drives | Format-Table Name, Free, Used
+          $staging = Join-Path ($drives | Select-Object -First 1).Root 'kjgui-tmp'
+          New-Item -ItemType Directory -Force $staging | Out-Null
+          Write-Host "Staging the Windows bundle under $staging"
+          "TMP=$staging", "TEMP=$staging" >> $env:GITHUB_ENV
+
       # app/meta/build.jl snapshots the checkout into app/build/source and runs
       # `AppBundler build` on it; the bundle lands in app/build/out.
       - name: Build bundle
