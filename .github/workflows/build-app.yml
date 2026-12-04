@@ -161,7 +161,7 @@ jobs:
           --target-os=${{ matrix.os }}
           --target-bundle=tarball
           ${{ inputs.windows_package_images && matrix.os == 'windows'
-            && '-D ''juliaimg_sysimg = []''' || matrix.build_args }}
+            && '''-Djuliaimg_sysimg = []''' || matrix.build_args }}
 
       # Windows' tar.exe can't create symlinks without admin rights or
       # Developer Mode, and a few artifacts ship some (Bzip2_jll's bin/): the
