@@ -36,6 +36,10 @@ on:
         description: 'Build only the Windows x86_64 bundle'
         default: false
         type: boolean
+      windows_package_images:
+        description: 'Use package images for the experimental Windows bundle'
+        default: false
+        type: boolean
 
 concurrency:
   group: build-app-${{ github.ref }}
@@ -156,7 +160,8 @@ jobs:
           --target-arch=${{ matrix.arch }}
           --target-os=${{ matrix.os }}
           --target-bundle=tarball
-          ${{ matrix.build_args }}
+          ${{ inputs.windows_package_images && matrix.os == 'windows'
+            && '-D ''juliaimg_sysimg = []''' || matrix.build_args }}
 
       # Windows' tar.exe can't create symlinks without admin rights or
       # Developer Mode, and a few artifacts ship some (Bzip2_jll's bin/): the
@@ -250,7 +255,7 @@ jobs:
       # dashboard and render one frame, as on Linux.
       - name: Smoke test rendering (Windows)
         if: matrix.os == 'windows'
-        timeout-minutes: 10
+        timeout-minutes: ${{ inputs.windows_package_images && 20 || 10 }}
         shell: pwsh
         run: |
           $env:USERPROFILE = Join-Path $env:RUNNER_TEMP 'smoke-home'
