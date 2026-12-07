@@ -221,7 +221,7 @@ function window_drag!(ax::Axis, s::Session)
             return Consume(false)
         w, samp = selected[], s.sample[]
         (isnothing(w) || isnothing(samp) || !isvalid(samp, w) ||
-         !Makie.mouse_over_scene(ax.scene)) && return Consume(false)
+         !Makie.is_mouseinside(ax.scene; interactive = true)) && return Consume(false)
         selected[] = nothing
         delete_window!(s, w)
         return Consume(true)

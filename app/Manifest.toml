@@ -1200,8 +1200,8 @@ version = "0.5.17"
 
 [[deps.Makie]]
 deps = ["Animations", "Artifacts", "Base64", "CRC32c", "ColorBrewer", "ColorSchemes", "ColorTypes", "Colors", "ComputePipeline", "Contour", "Dates", "DelaunayTriangulation", "Distributions", "DocStringExtensions", "Downloads", "FFTA", "FastInterpolations", "FileIO", "FixedPointNumbers", "Format", "FreeType", "FreeTypeAbstraction", "GeometryBasics", "GridLayoutBase", "ImageBase", "ImageClipboard", "ImageIO", "InteractiveUtils", "Interpolations", "IntervalSets", "InverseFunctions", "Isoband", "KernelDensity", "LaTeXStrings", "Latexify", "LinearAlgebra", "MacroTools", "Markdown", "MathTeXEngine", "NativeFileDialog_jll", "Observables", "OffsetArrays", "PNGFiles", "Packing", "PlotUtils", "PolygonOps", "PrecompileTools", "Preferences", "Printf", "REPL", "Random", "RelocatableFolders", "Scratch", "ShaderAbstractions", "SignedDistanceFields", "SparseArrays", "Statistics", "StatsBase", "StatsFuns", "StructArrays", "TriplotBase", "UnicodeFun", "Unitful"]
-git-tree-sha1 = "b67b27f5e8a01dc64eadf2804e203448e0d6607a"
-repo-rev = "56f58976411af865ea49d3fe0d05775a14ee21c1"
+git-tree-sha1 = "caaa39235baa0f705dcf627b6b7628666f1a641f"
+repo-rev = "sd/breaking-gui"
 repo-subdir = "Makie"
 repo-url = "https://github.com/MakieOrg/Makie.jl"
 uuid = "ee78f7c6-11fb-53f2-987a-cfe4a2b5a57a"
