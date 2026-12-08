@@ -43,7 +43,7 @@ The installer downloads the bundle for your machine from the
 [latest release](https://github.com/pvermees/KJgui.jl/releases/latest), puts a
 `kjgui` command on your PATH and starts the app. On Linux it also adds KJgui to
 the application menu, on Windows to the Start Menu. Run the same command again
-to update; it does nothing when you already have the latest release.
+to update: every run downloads the bundle and installs it again.
 
 | | Linux | macOS | Windows |
 |---|---|---|---|
@@ -51,10 +51,10 @@ to update; it does nothing when you already have the latest release.
 | Command | `~/.local/bin/kjgui` | `~/.local/bin/kjgui` | `%LOCALAPPDATA%\KJgui-bin\kjgui.cmd` |
 | Julia depot cache | `~/.local/share/KJgui` | `~/Library/Application Support/KJgui` | `%LOCALAPPDATA%\KJgui` |
 
-Installer options: `--no-run` (install only), `--force` (reinstall), `--uninstall`
-(removes the app and the command, keeps the depot cache); pass them as
-`curl … | sh -s -- --uninstall`. On Windows set `$env:KJGUI_NORUN=1`,
-`$env:KJGUI_FORCE=1` or `$env:KJGUI_UNINSTALL=1` before the `irm … | iex` line.
+Installer options: `--no-run` (install only), `--uninstall` (removes the app and
+the command, keeps the depot cache); pass them as
+`curl … | sh -s -- --uninstall`. On Windows set `$env:KJGUI_NORUN=1` or
+`$env:KJGUI_UNINSTALL=1` before the `irm … | iex` line.
 `KJGUI_RELEASE=v0.9.0` installs a specific release instead of the latest.
 
 ### Without the installer
