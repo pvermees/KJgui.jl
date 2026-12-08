@@ -84,9 +84,10 @@ lists the options.
 The app is the Julia package `KJguiApp` in this folder (`src/KJguiApp.jl`,
 whose `main` is the entry point). Its `Project.toml` pins what goes into the
 bundle: KJgui from this checkout (`[sources] KJgui = {path = ".."}`), KJ from
-its `main` branch and Makie/GLMakie/ComputePipeline from the Makie
-`sd/breaking-gui` branch. `Manifest.toml` is committed, so a bundle contains
-exactly the resolved versions. `LocalPreferences.toml` holds the
+its `sd/fixes-for-kjgui` branch and Makie/GLMakie/ComputePipeline from the Makie
+`sd/breaking-gui` branch. No `Manifest.toml` is committed: a bundle contains
+the versions the environment resolves to when it is built.
+`LocalPreferences.toml` holds the
 [AppBundler](https://github.com/SimonDanisch/AppBundler.jl) settings (app name,
 system image, stripping), `meta/Project.toml` the AppBundler build
 environment, and `meta/tarball/` the launchers (AppBundler's, plus
@@ -113,8 +114,13 @@ GLMakie skips the rendering part of its precompile workload):
 
 ```sh
 julia --project=app/meta -e 'using Pkg; Pkg.instantiate(); Pkg.build()'
+julia --project=app -e 'using Pkg; Pkg.update()'
 julia --project=app/meta app/meta/build.jl --target-bundle=tarball
 ```
+
+The second line resolves the app environment: the newest commits of the KJ and
+Makie branches and the newest compatible registry versions. The bundle contains
+exactly that resolution.
 
 The bundle lands in `app/build/out/kjgui-<version>-<arch>.tar.gz`; test it with
 `KJGUI_TARBALL=app/build/out/kjgui-….tar.gz sh install.sh` (or
@@ -123,14 +129,8 @@ would commit into `app/build/source` and bundles from there, because
 AppBundler copies the `path = ".."` dependency, i.e. this whole repository,
 verbatim. AppBundler stages the bundle (about 2.5 GB unpacked) under `TMPDIR`.
 
-Keep the app environment in step with KJgui:
-
-- After changing KJgui's `[deps]`, or to pick up new commits of the KJ or
-  Makie branches, re-resolve and commit the manifest:
-  `julia --project=app -e 'using Pkg; Pkg.update()'` (or `Pkg.resolve()` to
-  only follow KJgui's dependencies).
-- The bundle is named after `version` in `app/Project.toml`; bump it with
-  KJgui's version.
+The bundle is named after `version` in `app/Project.toml`; bump it with KJgui's
+version.
 
 ## CI and releases
 

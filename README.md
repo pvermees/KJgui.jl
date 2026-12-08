@@ -16,11 +16,11 @@ one of these two ways rather than from the package registry.
 
 ### Try it out
 
-Clone KJgui and run it in its app environment, whose committed `Manifest.toml`
-pins every package to the versions KJgui is tested with:
+Clone KJgui and run it in its app environment, whose `Project.toml` pins KJ and
+Makie to the branches KJgui is developed against:
 
 ```sh
-git clone --branch sd/makie-gui2 https://github.com/pvermees/KJgui.jl
+git clone https://github.com/pvermees/KJgui.jl
 cd KJgui.jl
 julia +1.12 --project=app -e 'using Pkg; Pkg.instantiate()'
 julia +1.12 --project=app --threads=auto -m KJguiApp test/Lu-Hf
@@ -30,7 +30,8 @@ The `instantiate` step downloads and precompiles everything once, which takes
 several minutes. The last line opens the dashboard on the example Lu-Hf data in
 `test/`; give it your own data folder instead, or nothing to start empty and pick
 one with **Load data folder…**. `-m KJguiApp --help` lists the options. To update
-later, `git pull` and run the `instantiate` line again.
+later, `git pull` and run the first `julia` line with `Pkg.update()` instead of
+`Pkg.instantiate()`, which also fetches the newest commits of those branches.
 
 ### In your own Julia environment
 
@@ -39,7 +40,7 @@ dependencies at the Julia prompt:
 
 ```julia
 using Pkg
-pkg"add ComputePipeline#sd/breaking-gui Makie#sd/breaking-gui GLMakie#sd/breaking-gui https://github.com/pvermees/KJ.jl https://github.com/pvermees/KJgui.jl#sd/makie-gui2"
+pkg"add ComputePipeline#sd/breaking-gui Makie#sd/breaking-gui GLMakie#sd/breaking-gui https://github.com/pvermees/KJ.jl https://github.com/pvermees/KJgui.jl"
 ```
 
 ### Desktop app

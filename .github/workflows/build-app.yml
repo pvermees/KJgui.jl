@@ -19,7 +19,7 @@ on:
       # The bundle ships KJgui's source.
       - 'src/**'
       - 'app/**'
-      # KJgui's [deps] are recorded in app/Manifest.toml.
+      # KJgui's [deps] and [compat] decide what the app environment resolves to.
       - 'Project.toml'
       - '.github/workflows/build-app.yml'
       - '.github/scripts/macos-fix-bundle.sh'
