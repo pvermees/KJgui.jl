@@ -14,10 +14,10 @@ NativeFileDialog_jll = "94d9ae2c-efc7-56f8-9a02-54c47b797961"
 PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
 
 [compat]
-CSV = "0.10"
+CSV = "1"
 DataFrames = "1.8.1"
 GLMakie = "0.14"
-KJ = "0.8.5, 0.9"
+KJ = "0.8.8, 0.9"
 Logging = "1"
 Makie = "0.25"
 NativeFileDialog_jll = "1.1"

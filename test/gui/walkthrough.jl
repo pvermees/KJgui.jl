@@ -300,7 +300,7 @@ function luhf_steps(gui, csv, isochrons)
         end),
         "Export internal isochrons…" => (press(gui, :internochrons), () -> begin
             @test countlines(isochrons) == 82
-            @test startswith(readline(isochrons), "name,t(")
+            @test readline(isochrons) == "name,t,s[t],y₀,s[y₀],ρ"
         end),
         "Clear" => (press(gui, :clear), () -> begin
             @test isempty(s.run[])

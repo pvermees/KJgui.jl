@@ -249,7 +249,7 @@ end
     # The TUI's internal isochron export: one age per analysis, always a csv.
     iso = KJgui.export_results(s, joinpath(dir, "internochrons"), KJgui.InternalIsochrons())
     @test_broken size(CSV.read(iso, DataFrame), 1) == 81
-    @test_broken "t(Hf176 -> 258/Lu175 -> 175)" in names(CSV.read(iso, DataFrame))
+    @test_broken names(CSV.read(iso, DataFrame)) == ["name", "t", "s[t]", "y₀", "s[y₀]", "ρ"]
 end
 
 @testset "model: a wrong interference pairing gives a degenerate fit" begin
