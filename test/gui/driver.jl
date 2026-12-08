@@ -212,7 +212,7 @@ end
 function option(menu, label)
     i = findfirst(==(label), string.(menu.options[]))
     isnothing(i) && error("Menu has no option $(repr(label)): $(string.(menu.options[]))")
-    list = menu.blockscene.children[1]
+    list = menu.menuscene
     rect = list.plots[1].converted[][1][i]
     scroll = Makie.translation(list)[]
     return Point2f(minimum(list.viewport[]) .+ minimum(rect) .+ widths(rect) ./ 2 .+
