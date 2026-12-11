@@ -3,6 +3,9 @@ using KJgui: Session, MethodConfig, CONCENTRATION, SAMPLE_GROUP
 
 GLMakie.activate!(visible = false)
 
+# Click-through walkthroughs of the whole dashboard (test/gui/walkthrough.jl).
+include(joinpath("gui", "walkthrough.jl"))
+
 const LUHF = joinpath(@__DIR__, "Lu-Hf")
 const ICAP = joinpath(pkgdir(KJ), "test", "data", "iCap")
 
@@ -82,6 +85,17 @@ end
     KJgui.load!(s, LUHF; format = "FIN2")
     @test s.status[].level in (:error, :warn)
     @test length(s.run[]) == 81
+    # KJ only reads the folder itself: with the instrument files one level
+    # down, the status names the subfolder to load instead.
+    mktempdir() do parent
+        write(joinpath(parent, "KJ_output.csv"), "sample,ratio\nBP,1.0\n")
+        data = mkpath(joinpath(parent, "run.b"))
+        cp(joinpath(LUHF, first(readdir(LUHF))), joinpath(data, "a.csv"))
+        KJgui.load!(s, parent)
+        @test s.status[].level === :error
+        @test occursin("Its subfolder run.b holds .csv files", s.status[].message)
+        @test length(s.run[]) == 81
+    end
 
     # FIN2 has its own extension; .csv keeps the chosen format.
     @test KJgui.infer_format(LUHF, "ThermoFisher") == "ThermoFisher"
@@ -137,6 +151,25 @@ end
     @test occursin("Process again", s.status[].message)
 end
 
+@testset "model: Update reads new analyses, keeps the loaded ones" begin
+    s = luhf_session()
+    KJgui.tag!(s, row(s, "BP - 01"), "BP")
+    first_bp = s.run[][1]
+    KJgui.set_signal_windows!(s, [(150, 200)])
+    # As if the last three analyses were acquired after loading.
+    s.run[] = s.run[][1:(end - 3)]
+    @test count(x -> x.group == "BP - ", s.run[]) == 26
+    KJgui.update!(s)
+    @test length(s.run[]) == 81
+    @test s.status[].message == "Added 3 new analyses."
+    @test s.run[][1] === first_bp
+    @test s.run[][1].swin == [(150, 200)]
+    @test s.run[][row(s, "BP - 27")].group == "BP - "      # joins its prefix group
+    @test s.run[][row(s, "hogsbo_pul - 27")].group == KJgui.SAMPLE_GROUP
+    KJgui.update!(s)
+    @test s.status[].message == "No new analyses in Lu-Hf."
+end
+
 @testset "model: tagging reference materials" begin
     s = luhf_session()
     run = s.run[]
@@ -146,6 +179,12 @@ end
     @test count(samp -> samp.group == "BP - ", run) == 27
     @test s.config[].groups == Dict("BP - " => "BP")
     @test s.method[].standards == Set(["BP - "])
+    # Run numbers in brackets, as other instruments name their analyses.
+    @test KJgui.name_prefix("MDC (2)") == "MDC ("
+    @test KJgui.name_prefix("NIST610 (13)") == "NIST610 ("
+    @test KJgui.name_prefix("GJ1 #01") == "GJ1 #"
+    @test KJgui.name_prefix("Sample (A)") == "Sample (A)"
+    @test KJgui.name_prefix("12345") == "12345"
 
     # By number: only that analysis, grouped under the material's name.
     KJgui.tag!(s, row(s, "hogsbo_pul - 02"), "Hogsbo"; scope = :single)
@@ -207,6 +246,10 @@ end
     @test_broken "Lu176/Hf176" in names(CSV.read(csv, DataFrame))
     json = KJgui.export_results(s, joinpath(dir, "results.json"))
     @test_broken isfile(json) && occursin("Lu-Hf", read(json, String))
+    # The TUI's internal isochron export: one age per analysis, always a csv.
+    iso = KJgui.export_results(s, joinpath(dir, "internochrons"), KJgui.InternalIsochrons())
+    @test_broken size(CSV.read(iso, DataFrame), 1) == 81
+    @test_broken names(CSV.read(iso, DataFrame)) == ["name", "t", "s[t]", "y₀", "s[y₀]", "ρ"]
 end
 
 @testset "model: a wrong interference pairing gives a degenerate fit" begin
@@ -261,6 +304,7 @@ end
     KJgui.set_internal_standard!(s, "Al27 -> 27", NaN)
     fit!(s)
     @test_broken occursin("concentration", KJgui.export_problem(s))
+    @test occursin("geochronology", KJgui.export_problem(s, KJgui.InternalIsochrons()))
 
     # Stoichiometry, KJ's `mineral` step: wt% → ppm.
     @test KJgui.stoichiometric_concentration("apatite", "Ca43 -> 43") ≈ 39.36e4
@@ -353,6 +397,19 @@ end
     # A numerator equal to the denominator carries no information and is skipped.
     @test [l.label[] for l in Makie.get_plots(r)] == ["$(chans[1])/$(chans[end])"]
 
+    # Heatbars: one bar per channel the analysis has, its count rate above
+    # the blank as opacity, scaled to 1 at its maximum.
+    f = Figure()
+    hb = KJgui.heatbars!(Axis(f[1, 1]), samp; channels = ["Lu175 -> 175", "no such", "Hf176 -> 258"])
+    Makie.update_state_before_display!(f)
+    @test hb.bar_names[] == ["Lu175 -> 175", "Hf176 -> 258"]
+    @test size(hb.bar_colors[]) == (nrow(samp.dat), 2)
+    alphas = [c.alpha for c in hb.bar_colors[]]
+    @test all(a -> 0 <= a <= 1, alphas)
+    @test all(==(1), maximum(alphas; dims = 1))
+    blank, _, _ = KJ.windows2selection(samp.bwin)
+    @test median(alphas[blank, 1]) < 0.01
+
     f = Figure()
     ax = Axis(f[1, 1])
     sel, _, _ = KJ.windows2selection(samp.swin)
@@ -383,8 +440,14 @@ end
     @test KJgui.age_label(1029.7, 0.7) == "t = 1029.7 ± 0.7 Ma"
     @test KJgui.age_label(1029.7, 0.0) == "t = 1030.0 Ma (no uncertainty)"
     @test KJgui.age_label(NaN, 1.0) == "no age"
-    # Autolimits follow the points, not the isochron's intercepts.
+    # Autolimits follow the points; the isochron's own box starts at the origin.
     @test Makie.data_limits(b).origin[1] > 0
+    @test_broken b.isochron[].limits.origin == [0, 0]
+    # `KJ.internoplot`'s box: 5% beyond the farthest point or 1σ intercept.
+    pts = [Point2f(1, 2), Point2f(3, 1), Point2f(NaN, 9)]
+    @test KJgui.internoplot_limits(pts, 10.0, 1.0, 5.0, 0.5) ≈ Rect2d(0, 0, 11.55, 5.775)
+    @test KJgui.internoplot_limits([Point2f(20, 8)], 10.0, 1.0, 5.0, 0.5) ≈ Rect2d(0, 0, 21, 8.4)
+    @test isnothing(KJgui.internoplot_limits(pts, NaN, 1.0, 5.0, 0.5))
 
     # Fit predictions are drawn for reference materials only.
     bp = s.run[][row(s, "BP - 01")]
@@ -463,6 +526,14 @@ end
     KJgui.toggle!(d.signals.shown, "Al27 -> 27", true)
     @test "Al27 -> 27" in [l.label[] for l in Makie.get_plots(d.signals.plot)]
 
+    # Heatbars: hidden until toggled, then a bar per channel of the count rates.
+    @test !d.heatbars.ax.blockscene.visible[]
+    d.heatbars.button.clicks[] += 1
+    @test d.heatbars.ax.blockscene.visible[]
+    @test d.heatbars.channels[] == d.signals.shown[]
+    d.heatbars.button.clicks[] += 1
+    @test !d.heatbars.ax.blockscene.visible[]
+
     # Interference dialog: only D has an interferable mass in this run.
     open!(d.interferences)
     @test haskey(d.interferences.menus, (:D, :add))
@@ -493,6 +564,9 @@ end
     # Exporting without a fit explains itself instead of opening a dialog.
     d.buttons[:export].clicks[] += 1
     @test occursin("Process", s.status[].message)
+    s.status[] = KJgui.Status(:info, "")
+    d.buttons[:internochrons].clicks[] += 1
+    @test occursin("Process", s.status[].message)
 end
 
 @testset "dashboard: no data loaded" begin
@@ -503,6 +577,14 @@ end
     @test d.signals.title.text[] == "no data loaded"
     d.buttons[:process].clicks[] += 1
     @test occursin("Load a data folder", d.session.status[].message)
+    # The plots were created without a sample: loading data into them, and
+    # clearing it again, must redraw.
+    KJgui.load!(d.session, LUHF)
+    Makie.colorbuffer(d.fig)
+    @test startswith(d.signals.title.text[], "1/81")
+    KJgui.clear!(d.session)
+    Makie.colorbuffer(d.fig)
+    @test d.signals.title.text[] == "no data loaded"
 end
 
 @testset "dashboard: plot interactions" begin
@@ -558,6 +640,17 @@ end
     pick = Makie.interactions(bax)[:toggle_outlier][2]
     pick(event(MouseEventTypes.leftdoubleclick, pts[k][1], pts[k][2]), bax)
     @test samp.dat.outlier[d.biplot.plot.rows[][k]]
+    # Far from every point, in a corner of the axis, a double-click flags nothing.
+    lims = bax.finallimits[]
+    flagged = count(samp.dat.outlier)
+    pick(event(MouseEventTypes.leftdoubleclick, lims.origin[1], lims.origin[2] + lims.widths[2]), bax)
+    @test count(samp.dat.outlier) == flagged
 end
+
+@testset "GUI walkthrough" begin
+    KJguiWalkthrough.walkthrough_luhf(LUHF)
+end
+
+KJguiWalkthrough.edge_cases(LUHF)
 
 end

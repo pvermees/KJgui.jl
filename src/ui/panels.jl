@@ -1,5 +1,5 @@
 # The plot panels of the dashboard's right column: count rates (KJ's `view`),
-# ratio plots (its "plot signals or ratios" option) and the isochron.
+# heatbars, ratio plots (its "plot signals or ratios" option) and the isochron.
 
 """
 Legend for `labels` drawn in `colors`, inside `ax`'s top-right corner. Built
@@ -13,6 +13,12 @@ function series_legend!(ax::Axis, labels, colors)
                       padding = (4, 4, 2, 2), rowgap = 0, backgroundcolor = (:white, 0.6))
 end
 
+"""
+Room for the y tick labels of every plot in the right column, the same for all
+so their time axes line up; wide enough for the heatbars' channel names.
+"""
+const YTICKLABELSPACE = 66.0
+
 "Y-axis transformations of KJ's `transformation` menu."
 const Y_SCALES = ["log" => Makie.pseudolog10, "linear" => identity, "sqrt" => sqrt]
 
@@ -21,9 +27,10 @@ default_channels(cfg::MethodConfig, chans) =
     is_concentration(cfg) ? collect(chans) : unique([c for c in cfg.channels if c in chans])
 
 """
-Count rates of the analysis on screen, with prev/next navigation, the y scale,
-and the channel selection (`shown`, `highlighted`) the Channels dialog edits.
-Window edges and t0 can be dragged; double-click flags an outlier.
+Count rates of the analysis on screen, with the Channels button, prev/next
+navigation, the y scale, and the channel selection (`shown`, `highlighted`) the
+Channels dialog edits. Window edges and t0 can be dragged; double-click flags
+an outlier.
 """
 struct SignalPanel
     ax::Axis
@@ -34,19 +41,21 @@ struct SignalPanel
     legend::Base.RefValue{Union{Nothing, Legend}}
     title::Label
     scale_menu::Menu
+    channels_button::Button
 end
 
-function SignalPanel(strip, pos, s::Session)
-    action_button!(() -> step!(s, -1), strip[1, 1], "◀"; width = 34)
-    action_button!(() -> step!(s, +1), strip[1, 2], "▶"; width = 34)
+function SignalPanel(strip, pos, s::Session, open_channels)
+    channels_button = action_button!(open_channels, strip[1, 1], "Channels…"; width = 100)
+    action_button!(() -> step!(s, -1), strip[1, 2], "◀"; width = 34)
+    action_button!(() -> step!(s, +1), strip[1, 3], "▶"; width = 34)
     yscale = Observable{Any}(Makie.pseudolog10)
-    scale_menu = choice_menu!(strip[1, 3], first.(Y_SCALES), "log"; width = 90) do name
+    scale_menu = choice_menu!(strip[1, 4], first.(Y_SCALES), "log"; width = 90) do name
         yscale[] = Dict(Y_SCALES)[name]
     end
-    title = Label(strip[1, 4], lift(analysis_title, s.sample, s.current, s.run);
+    title = Label(strip[1, 5], lift(analysis_title, s.sample, s.current, s.run);
                   halign = :left, tellwidth = false, fontsize = 13)
     ax = Axis(pos; xlabel = "time [s]", ylabel = "signal [cps]", yscale = yscale[],
-              yautolimitmargin = (0.0, 0.05), yticklabelspace = 50.0)
+              yautolimitmargin = (0.0, 0.05), yticklabelspace = YTICKLABELSPACE)
     Makie.deactivate_interaction!(ax, :rectanglezoom)
     on(scale -> (ax.yscale = scale; reset_limits!(ax)), yscale)
 
@@ -55,7 +64,7 @@ function SignalPanel(strip, pos, s::Session)
     plot = sampleplot!(ax, s.sample; channels = shown, highlight = highlighted,
                        fit = s.fit, method = s.method)
     panel = SignalPanel(ax, plot, shown, highlighted, yscale, Ref{Union{Nothing, Legend}}(nothing),
-                        title, scale_menu)
+                        title, scale_menu, channels_button)
 
     # Reset the selection to the method's channels when those (or the run's
     # channels) change, not on every config edit, so the user's picks survive
@@ -105,7 +114,8 @@ function RatioPanel(bar, layout::GridLayout, s::Session, signals::SignalPanel, o
     mode_menu = choice_menu!(bar[1, 2], ["Combined", "Split"], "Combined"; width = 100) do mode
         combined[] = mode == "Combined"
     end
-    hint!(bar[1, 3], "Drag window edges or t0 to move them, Ctrl-drag to add a window, " *
+    hint!(bar[1, 4], "Drag window edges or t0 to move them, Ctrl-drag to add a window, " *
+                     "click one and press Delete to remove it, " *
                      "double-click to flag an outlier."; fontsize = 9)
     panel = RatioPanel(layout, Observable(RatioDef[]), combined, Makie.Block[], Axis[],
                        add_button, mode_menu)
@@ -125,7 +135,7 @@ function redraw!(panel::RatioPanel, s::Session, signals::SignalPanel)
         for (j, nums) in enumerate(groups)
             row += 1
             ax = Axis(panel.layout[row, 1]; ylabel = "ratio", yscale = signals.yscale[],
-                      yautolimitmargin = (0.0, 0.05), yticklabelspace = 50.0,
+                      yautolimitmargin = (0.0, 0.05), yticklabelspace = YTICKLABELSPACE,
                       xticklabelsvisible = false)
             Makie.deactivate_interaction!(ax, :rectanglezoom)
             cols = panel.combined[] ? colors : colors[j:j]
@@ -161,6 +171,43 @@ remove_ratio!(panel::RatioPanel, i::Integer) = (panel.defs[] = deleteat!(copy(pa
 "Number of axes the ratio slots take."
 naxes(panel::RatioPanel) = length(panel.axes)
 
+"Channels of `shown` that `samp` has: the bars [`heatbars`](@ref) draws."
+bar_channels(shown, samp::KJ.Sample) = filter(in(KJ.getChannels(samp)), shown)
+bar_channels(shown, ::Nothing) = String[]
+
+"""
+Heatbars of the count-rate plot's channels (see [`heatbars`](@ref)), toggled by
+the "+ heatbars" button next to "+ ratio plot". The time axis follows the count
+rates; the bars do not zoom or pan vertically.
+"""
+struct HeatbarPanel
+    ax::Axis
+    plot::HeatBars
+    channels::Observable{Vector{String}}
+    shown::Observable{Bool}
+    button::Button
+end
+
+function HeatbarPanel(button_pos, pos, s::Session, signals::SignalPanel)
+    shown = Observable(false)
+    button = action_button!(() -> (shown[] = !shown[]), button_pos,
+                            lift(v -> v ? "− heatbars" : "+ heatbars", shown); width = 100)
+    chans = lift(bar_channels, signals.shown, s.sample)
+    ax = Axis(pos; yreversed = true, yticks = lift(c -> (eachindex(c), c), chans),
+              yticklabelsize = 9, yticksvisible = false, yticklabelspace = YTICKLABELSPACE,
+              xticklabelsvisible = false, xgridvisible = false, ygridvisible = false,
+              yautolimitmargin = (0.0, 0.0), yzoomlock = true, ypanlock = true)
+    Makie.deactivate_interaction!(ax, :rectanglezoom)
+    plot = heatbars!(ax, s.sample; channels = chans)
+    linkxaxes!(signals.ax, ax)
+    on(_ -> autolimits!(ax), s.current)
+    return HeatbarPanel(ax, plot, chans, shown, button)
+end
+
+"Height of the heatbars: a bar per channel, within bounds."
+heatbar_height(panel::HeatbarPanel; bar = 16, min = 60, max = 320) =
+    clamp(bar * length(panel.channels[]), min, max)
+
 "Tera-Wasserburg concordia for ages from 1 Ma to 4.5 Ga, from KJ's U-Pb constants."
 function concordia_curve(; n = 300)
     L5, L8, U58 = KJ.UPb_helper()
@@ -168,14 +215,17 @@ function concordia_curve(; n = 300)
     return Point2f[Point2f(1 / expm1(L8 * t), U58 * expm1(L5 * t) / expm1(L8 * t)) for t in ts]
 end
 
+is_upb(m) = m isa KJ.Gmethod && m.name == "U-Pb"
+
 "Biplot types available for a method: the concordia only exists for U-Pb."
-biplot_kinds(m) = m isa KJ.Gmethod && m.name == "U-Pb" ? ["Isochron", "Concordia"] : ["Isochron"]
+biplot_kinds(m) = is_upb(m) ? ["Isochron", "Concordia"] : ["Isochron"]
 
 """
 Isochron of the analysis on screen (PV's "live view"): raw count ratios before
-processing, corrected ratios with the fitted isochron and age after. For U-Pb
-it can show the Tera-Wasserburg concordia instead. Double-click a point to flag
-it as an outlier.
+processing; after it, KJ's internal isochron of the corrected ratios with its
+age, drawn like the TUI's `KJ.internoplot` (from the origin, with the concordia
+for U-Pb). For U-Pb the "Concordia" view zooms to the points instead.
+Double-click a point to flag it as an outlier.
 """
 struct BiplotPanel
     ax::Axis
@@ -186,7 +236,7 @@ struct BiplotPanel
 end
 
 function BiplotPanel(header, pos, s::Session)
-    Label(header[1, 1], "Isochron"; font = :bold, fontsize = 12, halign = :left)
+    Label(header[1, 1], "Internal isochron"; font = :bold, fontsize = 12, halign = :left)
     show = Checkbox(header[1, 2]; checked = true)
     Label(header[1, 3], "show"; fontsize = 11, halign = :left)
     kind_menu = Menu(header[1, 4]; options = biplot_kinds(s.method[]), default = "Isochron",
@@ -207,15 +257,32 @@ function BiplotPanel(header, pos, s::Session)
               title = lift((f, k) -> k == "Concordia" ? "Tera-Wasserburg concordia" :
                                      isnothing(f) ? "raw count ratios" : "corrected atomic ratios",
                            s.fit, kind_menu.selection),
-              titlesize = 11, titlefont = :regular, yticklabelspace = 50.0)
+              titlesize = 11, titlefont = :regular, yticklabelspace = YTICKLABELSPACE)
     Makie.deactivate_interaction!(ax, :rectanglezoom)
     chan(role) = lift(cfg -> cfg.channels[role], s.config)
     plot = biplot!(ax, s.sample; x_numerator = chan(:P), y_numerator = chan(:d),
                    denominator = chan(:D), method = s.method, fit = s.fit)
-    concordia = lines!(ax, lift(k -> k == "Concordia" ? concordia_curve() : Point2f[],
-                                kind_menu.selection);
+    # `KJ.internoplot` adds the concordia to every fitted U-Pb isochron.
+    concordia_shown = lift((m, f, k) -> is_upb(m) && (k == "Concordia" || !isnothing(f)),
+                           s.method, s.fit, kind_menu.selection)
+    concordia = lines!(ax, lift(c -> c ? concordia_curve() : Point2f[], concordia_shown);
                        color = :black, linewidth = 1.5, xautolimits = false, yautolimits = false)
-    onany((_...) -> autolimits!(ax), s.current, s.fit)
     outlier_toggle!(ax, s, plot)
-    return BiplotPanel(ax, plot, kind_menu, show, concordia)
+    panel = BiplotPanel(ax, plot, kind_menu, show, concordia)
+    onany((_...) -> reset_limits!(panel), s.current, s.fit, kind_menu.selection)
+    return panel
+end
+
+"""
+A fitted isochron gets `KJ.internoplot`'s view, from the origin to just past
+the points and intercepts; raw ratios and the concordia view follow the points.
+"""
+function Makie.reset_limits!(panel::BiplotPanel)
+    box = panel.plot.isochron[].limits
+    if panel.kind_menu.selection[] == "Isochron" && !isnothing(box)
+        limits!(panel.ax, box)
+    else
+        autolimits!(panel.ax)
+    end
+    return panel
 end

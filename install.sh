@@ -6,8 +6,8 @@
 # Downloads the prebuilt release bundle for this machine (Julia, KJ, KJgui and
 # their compiled caches in one relocatable folder), installs it under the user's
 # data dir (no sudo), puts a `kjgui` command on PATH and starts the app. Re-run
-# any time to update to the latest release; it skips the download when you are
-# already on the newest version.
+# any time to update: every run downloads the bundle and installs it again, also
+# when the release tag is unchanged.
 #
 # The app's Julia depot cache lives in a separate per-user folder that
 # install/update/uninstall never touch:
@@ -16,7 +16,6 @@
 #
 # Options (after `| sh -s --`):
 #   --no-run        install/update only; do not start the app afterwards
-#   --force         reinstall even if already on the latest version
 #   --uninstall     remove the app + command (the depot cache is left intact)
 #   --prefix DIR    install location (default: platform data dir/KJgui-app)
 #   --bin-dir DIR   where to place the launcher symlink (default: ~/.local/bin)
@@ -34,7 +33,6 @@ APP_NAME="kjgui"                  # launcher inside the bundle = command on PATH
 
 DO_RUN=1
 DO_UNINSTALL=0
-FORCE=0
 PREFIX=""
 BIN_DIR=""
 
@@ -55,7 +53,6 @@ Re-run to update to the latest release.
 
 Options (after `| sh -s --`):
   --no-run        install/update only; do not start the app afterwards
-  --force         reinstall even if already on the latest version
   --uninstall     remove the app + command (the depot cache is left intact)
   --prefix DIR    install location (default: <data dir>/KJgui-app)
   --bin-dir DIR   where to place the launcher symlink (default: ~/.local/bin)
@@ -69,7 +66,6 @@ EOF
 while [ $# -gt 0 ]; do
     case "$1" in
         --no-run)     DO_RUN=0; shift ;;
-        --force)      FORCE=1; shift ;;
         --uninstall)  DO_UNINSTALL=1; shift ;;
         --prefix)     PREFIX="${2:?--prefix needs a value}"; shift 2 ;;
         --prefix=*)   PREFIX="${1#*=}"; shift ;;
@@ -138,85 +134,81 @@ else
     url="https://github.com/$REPO/releases/download/$RELEASE/$asset"
 fi
 
-# ── Already up to date? ───────────────────────────────────────────────────────
+# ── Download ──────────────────────────────────────────────────────────────────
+# Every run installs the bundle again: a release's bundle can be replaced under
+# the same tag, so an equal tag does not mean the same build.
 installed_tag=""
 [ -f "$REL_MARK" ] && installed_tag="$(cat "$REL_MARK" 2>/dev/null || true)"
 
-if [ "$FORCE" -eq 0 ] && [ -x "$LAUNCHER" ] && [ -n "$TARGET_TAG" ] && \
-   [ "$TARGET_TAG" != "local" ] && [ "$installed_tag" = "$TARGET_TAG" ]; then
-    info "KJgui $installed_tag is already up to date."
+stage_parent="$(dirname "$PREFIX")"
+mkdir -p "$stage_parent"
+stage="$stage_parent/.kjgui-stage.$$"
+tarball="$stage_parent/.kjgui-dl.$$.tar.gz"
+rm -rf "$stage" "$tarball"
+# shellcheck disable=SC2064
+trap "rm -rf '$stage' '$tarball'" EXIT INT TERM
+
+if [ -n "${KJGUI_TARBALL:-}" ]; then
+    info "Using local bundle: $KJGUI_TARBALL"
+    [ -f "$KJGUI_TARBALL" ] || die "no such file: $KJGUI_TARBALL"
+    cp "$KJGUI_TARBALL" "$tarball"
 else
-    # ── Download ──────────────────────────────────────────────────────────────
-    stage_parent="$(dirname "$PREFIX")"
-    mkdir -p "$stage_parent"
-    stage="$stage_parent/.kjgui-stage.$$"
-    tarball="$stage_parent/.kjgui-dl.$$.tar.gz"
-    rm -rf "$stage" "$tarball"
-    # shellcheck disable=SC2064
-    trap "rm -rf '$stage' '$tarball'" EXIT INT TERM
-
-    if [ -n "${KJGUI_TARBALL:-}" ]; then
-        info "Using local bundle: $KJGUI_TARBALL"
-        [ -f "$KJGUI_TARBALL" ] || die "no such file: $KJGUI_TARBALL"
-        cp "$KJGUI_TARBALL" "$tarball"
+    if [ -n "$installed_tag" ] && [ "$installed_tag" != "$TARGET_TAG" ]; then
+        info "Updating KJgui ${installed_tag} → ${TARGET_TAG:-latest} ($osname-$arch)"
     else
-        if [ -n "$installed_tag" ]; then
-            info "Updating KJgui ${installed_tag} → ${TARGET_TAG:-latest} ($osname-$arch)"
-        else
-            info "Downloading KJgui ${TARGET_TAG:-latest} ($osname-$arch)"
-        fi
-        if have curl; then
-            curl -fSL --progress-bar "$url" -o "$tarball" \
-                || die "download failed: $url"
-        elif have wget; then
-            wget -q --show-progress "$url" -O "$tarball" \
-                || die "download failed: $url"
-        else
-            die "need curl or wget on PATH to download the release"
-        fi
+        info "Downloading KJgui ${TARGET_TAG:-latest} ($osname-$arch)"
     fi
-
-    # ── Extract ───────────────────────────────────────────────────────────────
-    info "Extracting"
-    mkdir -p "$stage"
-    tar -xzf "$tarball" -C "$stage" || die "extraction failed (corrupt download?)"
-    bundle="$(find "$stage" -maxdepth 1 -type d -name "$APP_NAME-*" | head -n 1)"
-    [ -n "$bundle" ] && [ -x "$bundle/bin/$APP_NAME" ] \
-        || die "bundle is missing bin/$APP_NAME, aborting"
-
-    # On macOS, strip the quarantine xattr so Gatekeeper doesn't block the
-    # unsigned launcher/julia (a no-op on Linux and when already clean).
-    if [ "$osname" = "macos" ] && have xattr; then
-        xattr -dr com.apple.quarantine "$bundle" 2>/dev/null || true
+    if have curl; then
+        curl -fSL --progress-bar "$url" -o "$tarball" \
+            || die "download failed: $url"
+    elif have wget; then
+        wget -q --show-progress "$url" -O "$tarball" \
+            || die "download failed: $url"
+    else
+        die "need curl or wget on PATH to download the release"
     fi
-
-    # ── Install (replace atomically on the same filesystem) ───────────────────
-    info "Installing to $PREFIX"
-    printf '%s' "$TARGET_TAG" > "$bundle/.release"
-    rm -rf "$PREFIX"
-    mkdir -p "$(dirname "$PREFIX")"
-    mv "$bundle" "$PREFIX"
-    rm -rf "$stage" "$tarball"
-    trap - EXIT INT TERM
-
-    # ── Command on PATH ───────────────────────────────────────────────────────
-    mkdir -p "$BIN_DIR"
-    ln -sf "$LAUNCHER" "$BIN_DIR/$APP_NAME"
-
-    # ── Desktop entry + icon (Linux/freedesktop only) ─────────────────────────
-    if [ "$osname" = "linux" ] && [ -f "$PREFIX/meta/gui/$APP_NAME.desktop" ]; then
-        apps="$DATA_HOME/applications"
-        icons="$DATA_HOME/icons/hicolor/512x512/apps"
-        mkdir -p "$apps" "$icons"
-        [ -f "$PREFIX/meta/icon.png" ] && cp "$PREFIX/meta/icon.png" "$icons/$APP_NAME.png"
-        sed -e "s|@EXEC@|$BIN_DIR/$APP_NAME|g" \
-            -e "s|@ICON@|$icons/$APP_NAME.png|g" \
-            "$PREFIX/meta/gui/$APP_NAME.desktop" > "$apps/$APP_NAME.desktop"
-        have update-desktop-database && update-desktop-database "$apps" 2>/dev/null || true
-    fi
-
-    info "Installed KJgui ${TARGET_TAG}, command: $APP_NAME"
 fi
+
+# ── Extract ───────────────────────────────────────────────────────────────────
+info "Extracting"
+mkdir -p "$stage"
+tar -xzf "$tarball" -C "$stage" || die "extraction failed (corrupt download?)"
+bundle="$(find "$stage" -maxdepth 1 -type d -name "$APP_NAME-*" | head -n 1)"
+[ -n "$bundle" ] && [ -x "$bundle/bin/$APP_NAME" ] \
+    || die "bundle is missing bin/$APP_NAME, aborting"
+
+# On macOS, strip the quarantine xattr so Gatekeeper doesn't block the
+# unsigned launcher/julia (a no-op on Linux and when already clean).
+if [ "$osname" = "macos" ] && have xattr; then
+    xattr -dr com.apple.quarantine "$bundle" 2>/dev/null || true
+fi
+
+# ── Install (replace atomically on the same filesystem) ───────────────────────
+info "Installing to $PREFIX"
+printf '%s' "$TARGET_TAG" > "$bundle/.release"
+rm -rf "$PREFIX"
+mkdir -p "$(dirname "$PREFIX")"
+mv "$bundle" "$PREFIX"
+rm -rf "$stage" "$tarball"
+trap - EXIT INT TERM
+
+# ── Command on PATH ───────────────────────────────────────────────────────────
+mkdir -p "$BIN_DIR"
+ln -sf "$LAUNCHER" "$BIN_DIR/$APP_NAME"
+
+# ── Desktop entry + icon (Linux/freedesktop only) ─────────────────────────────
+if [ "$osname" = "linux" ] && [ -f "$PREFIX/meta/gui/$APP_NAME.desktop" ]; then
+    apps="$DATA_HOME/applications"
+    icons="$DATA_HOME/icons/hicolor/512x512/apps"
+    mkdir -p "$apps" "$icons"
+    [ -f "$PREFIX/meta/icon.png" ] && cp "$PREFIX/meta/icon.png" "$icons/$APP_NAME.png"
+    sed -e "s|@EXEC@|$BIN_DIR/$APP_NAME|g" \
+        -e "s|@ICON@|$icons/$APP_NAME.png|g" \
+        "$PREFIX/meta/gui/$APP_NAME.desktop" > "$apps/$APP_NAME.desktop"
+    have update-desktop-database && update-desktop-database "$apps" 2>/dev/null || true
+fi
+
+info "Installed KJgui ${TARGET_TAG}, command: $APP_NAME"
 
 # ── Ensure BIN_DIR is on PATH for future shells ───────────────────────────────
 case ":$PATH:" in

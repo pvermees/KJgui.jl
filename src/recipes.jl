@@ -17,6 +17,19 @@ function window_edges(samp::KJ.Sample, wins)
 end
 
 """
+Let a recipe's `sample` argument switch between `nothing` and a `KJ.Sample`.
+The compute graph fixes a node's type at its first value: the dashboard creates
+its plots before any data is loaded, so without this the first loaded analysis
+(or the `nothing` after clearing) fails to convert.
+"""
+function allow_missing_sample!(p)
+    T = Union{Nothing, KJ.Sample}
+    Makie.ComputePipeline.set_type!(p.attributes[:converted], Tuple{T}, true)
+    Makie.ComputePipeline.set_type!(p.attributes[:sample], T, true)
+    return p
+end
+
+"""
 Shaded blank and signal windows and the t0 line, shared by the time-resolved
 recipes. Reads the `sample` input and the window colour attributes.
 """
@@ -161,6 +174,7 @@ Makie.convert_arguments(::Type{<:SamplePlot}, s::KJ.Sample) = (s,)
 Makie.convert_arguments(::Type{<:SamplePlot}, ::Nothing) = (nothing,)
 
 function Makie.plot!(p::SamplePlot)
+    allow_missing_sample!(p)
     windows_and_t0!(p)
     map!(p, [:sample, :channels], :columns) do samp, chans
         isnothing(samp) && return ChannelColumn[]
@@ -235,6 +249,7 @@ Makie.convert_arguments(::Type{<:RatioPlot}, s::KJ.Sample) = (s,)
 Makie.convert_arguments(::Type{<:RatioPlot}, ::Nothing) = (nothing,)
 
 function Makie.plot!(p::RatioPlot)
+    allow_missing_sample!(p)
     windows_and_t0!(p)
     map!(p, [:sample, :numerators, :denominator], :columns) do samp, nums, den
         isnothing(samp) && return RatioColumn[]
@@ -259,6 +274,81 @@ function Makie.plot!(p::RatioPlot)
 end
 
 Makie.get_plots(p::RatioPlot) = labelled_lines(p)
+
+"""
+Count rate of `channel` above the blank, scaled to 0–1: the mean of the blank
+rows is subtracted, negatives are clipped and the result is divided by its
+maximum. All zero when nothing rises above the blank.
+"""
+function relative_intensity(samp::KJ.Sample, channel::AbstractString, blank_rows)
+    cps = samp.dat[!, channel]
+    blank = sum(view(cps, blank_rows)) / length(blank_rows)
+    net = max.(cps .- blank, 0.0)
+    top = maximum(net)
+    return top > 0 ? net ./ top : net
+end
+
+"""
+`(times, rows, colors)` of the heatbars: the colour of channel `j` at time `i`
+is `colors[j]` with the channel's [`relative_intensity`](@ref) as opacity.
+"""
+function heatbar_colors(samp::KJ.Sample, channels, colors)
+    blank_rows, _, _ = KJ.windows2selection(samp.bwin)
+    mat = Matrix{RGBAf}(undef, nrow(samp.dat), length(channels))
+    for (j, (chan, color)) in enumerate(zip(channels, colors))
+        c = Makie.to_color(color)
+        mat[:, j] .= RGBAf.(c.r, c.g, c.b, relative_intensity(samp, chan, blank_rows))
+    end
+    return (times(samp), collect(1.0:length(channels)), mat)
+end
+
+"""
+    heatbars(samp::KJ.Sample; channels = automatic, colors = automatic)
+    heatbars!(ax, samp; kwargs...)
+
+One bar per channel over time, at y = 1, 2, …: the channel's colour, with the
+count rate above the blank (scaled to its maximum) as opacity, so zoning and
+inclusions show across all channels at once. Dashed lines mark the window
+edges and t0.
+"""
+@recipe HeatBars (sample,) begin
+    "Channels, one bar each; `automatic` draws them all."
+    channels = Makie.automatic
+    "One colour per drawn channel (`bar_names`); `automatic` uses the categorical palette."
+    colors = Makie.automatic
+    window_color = (:black, 0.45)
+    t0_color = :gray
+    Makie.mixin_generic_plot_attributes()...
+end
+
+Makie.convert_arguments(::Type{<:HeatBars}, s::KJ.Sample) = (s,)
+Makie.convert_arguments(::Type{<:HeatBars}, ::Nothing) = (nothing,)
+
+"A transparent heatbar cell: a heatmap needs at least one."
+no_heatbars() = ([0.0, 1.0], [1.0], fill(RGBAf(0, 0, 0, 0), 2, 1))
+
+function Makie.plot!(p::HeatBars)
+    allow_missing_sample!(p)
+    # Coloured like `sampleplot`: by position among the channels the analysis has.
+    map!(p, [:sample, :channels], :bar_names) do samp, chans
+        isnothing(samp) && return String[]
+        available = KJ.getChannels(samp)
+        return chans === Makie.automatic ? available : filter(in(available), chans)
+    end
+    map!(p, [:sample, :bar_names, :colors], [:bar_times, :bar_rows, :bar_colors]) do samp, names, colors
+        (isnothing(samp) || isempty(names)) && return no_heatbars()
+        cols = colors === Makie.automatic ? series_colors(length(names)) : colors
+        return heatbar_colors(samp, names, cols)
+    end
+    map!(p, :sample, [:edges, :t0]) do samp
+        isnothing(samp) && return (Float64[], Float64[])
+        return (vcat(window_edges(samp, samp.bwin)..., window_edges(samp, samp.swin)...), [samp.t0])
+    end
+    heatmap!(p, p.bar_times, p.bar_rows, p.bar_colors)
+    vlines!(p, p.edges; color = p.window_color, linestyle = :dash, linewidth = 1)
+    vlines!(p, p.t0; color = p.t0_color, linestyle = :dash, linewidth = 1.5)
+    return p
+end
 
 """
 Isochron points of `samp`: `(points, rows, outlier)` where `rows` maps each
@@ -288,16 +378,34 @@ function isochron_points(samp::KJ.Sample, xnum, ynum, den, m::KJ.Gmethod, fit::K
     return (Point2f.(a.P ./ a.D, a.d ./ a.D), rows, falses(length(rows)))
 end
 
-"The isochron of a fitted analysis: line, 2σ band and age label."
+"""
+The internal isochron of a fitted analysis as `KJ.internoplot` draws it: the
+line between the intercepts, its 2σ band, the age label and the plot box
+(`nothing` when the fit is degenerate).
+"""
 struct Isochron
     line::Vector{Point2f}
     band_x::Vector{Float64}
     band_lo::Vector{Float64}
     band_hi::Vector{Float64}
     label::String
+    limits::Union{Nothing, Rect2d}
 end
 
-Isochron() = Isochron(Point2f[], Float64[], Float64[], Float64[], "")
+Isochron() = Isochron(Point2f[], Float64[], Float64[], Float64[], "", nothing)
+
+"""
+`KJ.internoplot`'s plot box: from the origin to 5% beyond the farthest point
+or 1σ beyond the intercepts. `nothing` if the intercepts are not finite and
+positive.
+"""
+function internoplot_limits(points, x0, sx0, y0, sy0; margin = 1.05)
+    finite = filter(p -> all(isfinite, p), points)
+    xmax = margin * max(x0 + sx0, maximum(first, finite; init = -Inf))
+    ymax = margin * max(y0 + sy0, maximum(last, finite; init = -Inf))
+    (0 < xmax < Inf && 0 < ymax < Inf) || return nothing
+    return Rect2d(0, 0, xmax, ymax)
+end
 
 """
 `"t = 1029 ± 12 Ma"`, with as many digits as the uncertainty supports. A
@@ -311,22 +419,24 @@ function age_label(t, st)
 end
 
 """
-Fit `KJ.internochron` through the analysis and convert its intercepts to an
-age, as `KJ.internoplot` does. The band propagates the (x0, y0) covariance
-through `y(x) = y0 - x y0 / x0`.
+Fit `KJ.internochron` through the analysis's corrected `points` and convert
+its intercepts to an age, as `KJ.internoplot` does. The band spans the plot
+box and propagates the (x0, y0) covariance through `y(x) = y0 - x y0 / x0`.
 """
-function Isochron(samp::KJ.Sample, m::KJ.Gmethod, fit::KJ.Gfit; nsigma = 2, n = 50)
+function Isochron(samp::KJ.Sample, m::KJ.Gmethod, fit::KJ.Gfit, points; nsigma = 2, n = 50)
     x0, sx0, y0, sy0, rho = KJ.internochron(samp, m, fit)
     E = [sx0^2 rho * sx0 * sy0; rho * sx0 * sy0 sy0^2]
     age = KJ.x0y02t(x0, y0, E, m.name)
     label = age_label(age.t, age.st)
-    xs = collect(range(0.0, x0; length = n))
+    limits = internoplot_limits(points, x0, sx0, y0, sy0)
+    line = [Point2f(0, y0), Point2f(x0, 0)]
+    isnothing(limits) && return Isochron(line, Float64[], Float64[], Float64[], label, nothing)
+    xs = collect(range(0.0, limits.widths[1]; length = n))
     ys = @. y0 - xs * y0 / x0
     dy0 = @. xs * y0 / x0^2
     dx0 = @. 1 - xs / x0
     sy = @. sqrt(max(dy0^2 * E[1, 1] + 2 * dy0 * dx0 * E[1, 2] + dx0^2 * E[2, 2], 0))
-    return Isochron([Point2f(0, y0), Point2f(x0, 0)], xs, ys .- nsigma .* sy,
-                    ys .+ nsigma .* sy, label)
+    return Isochron(line, xs, ys .- nsigma .* sy, ys .+ nsigma .* sy, label, limits)
 end
 
 """
@@ -335,10 +445,10 @@ end
 
 Inverse isochron of one analysis, one point per signal-window time step,
 coloured by time. Before a fit the points are raw count ratios with outliers as
-red crosses; with
-a geochronology `fit` they are corrected atomic ratios, with the fitted
-isochron, its 2σ band and the age. `rows` maps each point to its row in the
-analysis, for picking.
+red crosses; with a geochronology `fit` they are corrected atomic ratios, with
+KJ's internal isochron (`KJ.internochron`), its 2σ band and the age, as
+`KJ.internoplot` draws them. `rows` maps each point to its row in the
+analysis, for picking. `isochron[].limits` is `KJ.internoplot`'s plot box.
 """
 @recipe BiPlot (sample,) begin
     "Channel for the x numerator (parent)."
@@ -367,6 +477,7 @@ corrected(m::KJ.Gmethod, fit::KJ.Gfit) = (m, fit)
 corrected(m, fit) = (nothing, nothing)
 
 function Makie.plot!(p::BiPlot)
+    allow_missing_sample!(p)
     map!(p, [:sample, :x_numerator, :y_numerator, :denominator, :method, :fit],
          [:points, :rows, :outlier]) do samp, xnum, ynum, den, m, fit
         isnothing(samp) && return (Point2f[], Int[], Bool[])
@@ -376,9 +487,9 @@ function Makie.plot!(p::BiPlot)
         keep = .!out
         return (pts[keep], Float64.(findall(keep)), pts[out])
     end
-    map!(p, [:sample, :method, :fit], :isochron) do samp, m, fit
+    map!(p, [:sample, :method, :fit, :points], :isochron) do samp, m, fit, pts
         (isnothing(samp) || isnothing(corrected(m, fit)[1])) && return Isochron()
-        return Isochron(samp, m, fit)
+        return Isochron(samp, m, fit, pts)
     end
     map!(iso -> (iso.line, iso.band_x, iso.band_lo, iso.band_hi, iso.label),
          p, :isochron, [:line, :band_x, :band_lo, :band_hi, :age_label])
@@ -397,8 +508,9 @@ function Makie.plot!(p::BiPlot)
 end
 
 """
-Autolimits follow the points only: the isochron runs to the axis intercepts,
-which would otherwise pull the origin into view and squash the data.
+Autolimits follow the points only, for the raw ratios and the concordia view.
+The fitted isochron's view from the origin is `isochron[].limits`, which the
+dashboard applies itself.
 """
 function Makie.data_limits(p::BiPlot)
     scatters = [Makie.data_limits(c) for c in p.plots if c isa Scatter && !isempty(c[1][])]

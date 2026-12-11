@@ -28,10 +28,26 @@ struct T0Handle <: DragTarget
     swin::Vector{Tuple{Int, Int}}
 end
 
-windows(samp::KJ.Sample, ::BlankEdge) = samp.bwin
-windows(samp::KJ.Sample, ::SignalEdge) = samp.swin
-set_windows!(s::Session, ::BlankEdge, wins) = set_blank_windows!(s, wins)
-set_windows!(s::Session, ::SignalEdge, wins) = set_signal_windows!(s, wins)
+"Whole window `index` of the blank or signal windows, as clicked to select it."
+abstract type Window end
+
+struct BlankWindow <: Window
+    index::Int
+end
+
+struct SignalWindow <: Window
+    index::Int
+end
+
+const BlankHandle = Union{BlankEdge, BlankWindow}
+const SignalHandle = Union{SignalEdge, SignalWindow}
+
+windows(samp::KJ.Sample, ::BlankHandle) = samp.bwin
+windows(samp::KJ.Sample, ::SignalHandle) = samp.swin
+set_windows!(s::Session, ::BlankHandle, wins) = set_blank_windows!(s, wins)
+set_windows!(s::Session, ::SignalHandle, wins) = set_signal_windows!(s, wins)
+window_kind(::BlankHandle) = "blank"
+window_kind(::SignalHandle) = "signal"
 
 hover_color(::BlankEdge) = RGBAf(0.2, 0.5, 1.0, 0.95)
 hover_color(::SignalEdge) = RGBAf(1.0, 0.55, 0.1, 0.95)
@@ -85,8 +101,11 @@ function drag!(s::Session, h::T0Handle, x::Real)
     row == nearest_row(samp, samp.t0) && return false
     n = nrow(samp.dat)
     shift = row - h.start_row
-    KJ.setBwin!(samp, [(clamp(a, 1, n), clamp(b + shift, a + 1, n)) for (a, b) in h.bwin])
-    KJ.setSwin!(samp, [(clamp(a + shift, 1, n - 1), clamp(b, a + shift + 1, n)) for (a, b) in h.swin])
+    # Blank windows stretch their end with t0, signal windows their start; each
+    # keeps at least one row after its (clamped) start, within the analysis.
+    within(a, b) = (a′ = clamp(a, 1, n - 1); (a′, clamp(b, a′ + 1, n)))
+    KJ.setBwin!(samp, [within(a, b + shift) for (a, b) in h.bwin])
+    KJ.setSwin!(samp, [within(a + shift, b) for (a, b) in h.swin])
     KJ.sett0!(samp, Float64(samp.dat[row, 1]))
     notify(s.sample)
     return true
@@ -105,15 +124,50 @@ function add_window!(s::Session, x::Real)
     return edge
 end
 
+"The window of `samp` that contains time `x`, signal windows first, or `nothing`."
+function window_at(samp::KJ.Sample, x::Real)
+    t = samp.dat[!, 1]
+    for (Win, wins) in ((SignalWindow, samp.swin), (BlankWindow, samp.bwin))
+        i = findfirst(((a, b),) -> t[a] <= x <= t[b], wins)
+        isnothing(i) || return Win(i)
+    end
+    return nothing
+end
+
+"Whether `w` still names a window of `samp`."
+Base.isvalid(samp::KJ.Sample, w::Window) = w.index <= length(windows(samp, w))
+
+"""
+Remove window `w` of the analysis on screen. KJ needs at least one blank and
+one signal window, so the last of either kind stays.
+"""
+function delete_window!(s::Session, w::Window)
+    wins = collect(windows(s.sample[], w))
+    length(wins) > 1 ||
+        return report!(s, :warn, "An analysis needs at least one $(window_kind(w)) window.")
+    deleteat!(wins, w.index)
+    set_windows!(s, w, wins)
+    return report!(s, :info, "Removed a $(window_kind(w)) window.")
+end
+
 """
     window_drag!(ax, s)
 
 Drag the window edges and t0 on `ax`. Hovering highlights the handle under the
 cursor; Ctrl-dragging from empty space adds a window (a multi-part window in KJ's
-terms).
+terms). Clicking a window selects it, and Delete or Backspace removes it.
 """
 function window_drag!(ax::Axis, s::Session)
     active = Ref{Union{Nothing, DragTarget}}(nothing)
+    selected = Observable{Union{Nothing, Window}}(nothing)
+    on(_ -> (selected[] = nothing), s.current)
+    selected_span = lift(selected, s.sample) do w, samp
+        (isnothing(w) || isnothing(samp) || !isvalid(samp, w)) && return (Float64[], Float64[])
+        a, b = windows(samp, w)[w.index]
+        return ([samp.dat[a, 1]], [samp.dat[b, 1]])
+    end
+    vspan!(ax, lift(first, selected_span), lift(last, selected_span); color = (:black, 0.08),
+           strokecolor = (:black, 0.6), strokewidth = 1.5)
     edges = lift(s.sample) do samp
         isnothing(samp) && return Float64[]
         t = samp.dat[!, 1]
@@ -141,6 +195,9 @@ function window_drag!(ax::Axis, s::Session)
         if ev.type === MouseEventTypes.over && isnothing(active[])
             show_hover!(nearest_handle(samp, x, tol))
             return Consume(false)
+        elseif ev.type === MouseEventTypes.leftclick
+            selected[] = window_at(samp, x)
+            return Consume(false)
         elseif ev.type === MouseEventTypes.leftdragstart
             ctrl = Makie.ispressed(ax, Makie.Keyboard.left_control) ||
                    Makie.ispressed(ax, Makie.Keyboard.right_control)
@@ -156,6 +213,18 @@ function window_drag!(ax::Axis, s::Session)
             return Consume(true)
         end
         return Consume(false)
+    end
+    # Only with the cursor on the plot (not on a dialog above it), so Delete in
+    # a dialog's text field never removes a window.
+    on(events(ax.scene).keyboardbutton) do ev
+        (ev.action === Keyboard.press && ev.key in (Keyboard.delete, Keyboard.backspace)) ||
+            return Consume(false)
+        w, samp = selected[], s.sample[]
+        (isnothing(w) || isnothing(samp) || !isvalid(samp, w) ||
+         !Makie.is_mouseinside(ax.scene; interactive = true)) && return Consume(false)
+        selected[] = nothing
+        delete_window!(s, w)
+        return Consume(true)
     end
     return ax
 end
@@ -177,20 +246,21 @@ function outlier_toggle!(ax::Axis, s::Session)
 end
 
 """
-    outlier_toggle!(ax, s, plot::BiPlot)
+    outlier_toggle!(ax, s, plot::BiPlot; radius = 12)
 
-Double-click a point of the isochron to flag its row as an outlier. Distances
-are measured relative to the axis limits, so both axes weigh equally.
+Double-click a point of the isochron to flag its row as an outlier: the point
+nearest to the cursor, if it lies within `radius` pixels. A double-click on
+empty space flags nothing.
 """
-function outlier_toggle!(ax::Axis, s::Session, plot::BiPlot)
+function outlier_toggle!(ax::Axis, s::Session, plot::BiPlot; radius = 12)
     Makie.register_interaction!(ax, :toggle_outlier) do ev::MouseEvent, _
         ev.type === MouseEventTypes.leftdoubleclick || return Consume(false)
         pts = plot.points[]
         isempty(pts) && return Consume(false)
-        w = ax.finallimits[].widths
-        distance(p) = isfinite(p[1]) && isfinite(p[2]) ? sum(abs2, (p .- ev.data) ./ w) : Inf
+        pixels_per_unit = widths(ax.scene.viewport[]) ./ ax.finallimits[].widths
+        distance(p) = all(isfinite, p) ? sqrt(sum(abs2, (p .- ev.data) .* pixels_per_unit)) : Inf
         k = argmin(distance.(pts))
-        isfinite(distance(pts[k])) || return Consume(false)
+        distance(pts[k]) <= radius || return Consume(false)
         toggle_outlier!(s, plot.rows[][k])
         return Consume(true)
     end

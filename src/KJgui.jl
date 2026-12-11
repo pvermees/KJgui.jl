@@ -25,7 +25,7 @@ include("ui/interference_dialog.jl")
 include("ui/dashboard.jl")
 
 export run_gui, Session, Dashboard, MethodConfig
-export sampleplot, sampleplot!, ratioplot, ratioplot!, biplot, biplot!
+export sampleplot, sampleplot!, ratioplot, ratioplot!, heatbars, heatbars!, biplot, biplot!
 
 # Compile what the first minutes of a session run: loading, tagging, building
 # the dashboard and a fit. Nothing here needs an OpenGL context, so it also
@@ -39,6 +39,7 @@ export sampleplot, sampleplot!, ratioplot, ratioplot!, biplot, biplot!
             load!(s, data)
             tag!(s, 1, "BP")
             d = Dashboard(s)
+            d.heatbars.shown[] = true
             Makie.update_state_before_display!(d.fig)
             s.fit[] = KJ.process!(s.run[], s.method[]; setGroup = false)
             Makie.update_state_before_display!(d.fig)

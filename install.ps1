@@ -6,8 +6,8 @@
     Downloads the prebuilt release bundle (Julia, KJ, KJgui and their compiled
     caches in one relocatable folder), installs it under %LOCALAPPDATA% (no
     admin), puts a `kjgui` command on the user PATH, adds a Start Menu entry and
-    starts the app. Re-run any time to update; it skips the download when you
-    are already on the newest release.
+    starts the app. Re-run any time to update: every run downloads the bundle
+    and installs it again, also when the release tag is unchanged.
 
     The app's Julia depot cache lives under %LOCALAPPDATA%\KJgui and is never
     touched by install/update/uninstall.
@@ -20,20 +20,16 @@
         $env:KJGUI_RELEASE    release tag to install, or "latest" (default)
         $env:KJGUI_TARBALL    install a local *.tar.gz instead of downloading
         $env:KJGUI_NORUN=1    install/update only; do not start afterwards
-        $env:KJGUI_FORCE=1    reinstall even if already up to date
         $env:KJGUI_UNINSTALL=1  remove the app, command and Start Menu entry
 
 .PARAMETER NoRun
     Install/update only; do not start the app afterwards.
-.PARAMETER Force
-    Reinstall even if already on the latest version.
 .PARAMETER Uninstall
     Remove the app, command and Start Menu entry (the depot cache is left intact).
 #>
 [CmdletBinding()]
 param(
     [switch] $NoRun,
-    [switch] $Force,
     [switch] $Uninstall
 )
 
@@ -42,7 +38,6 @@ Set-StrictMode -Version Latest
 
 # Piped through `iex`, param() switches don't bind; honour env fallbacks too.
 if ($env:KJGUI_NORUN)     { $NoRun     = $true }
-if ($env:KJGUI_FORCE)     { $Force     = $true }
 if ($env:KJGUI_UNINSTALL) { $Uninstall = $true }
 
 $Repo    = if ($env:KJGUI_REPO)    { $env:KJGUI_REPO }    else { 'pvermees/KJgui.jl' }
@@ -67,13 +62,30 @@ function Warn($m) { Write-Host "warning: $m" -ForegroundColor Yellow }
 function Die($m)  { throw "KJgui installer: $m" }
 
 # Remove-Item in Windows PowerShell 5.1 fails on paths over 260 characters,
-# which the bundle's deepest files come close to; rd with \\?\ does not.
+# which the bundle's deepest files come close to; rd with \\?\ does not. rd
+# carries on past files it can't delete, so check that the folder is gone:
+# an update must not move the new app into the remains of the old one.
 function Remove-Tree($path) {
-    if (Test-Path -LiteralPath $path) { cmd /c rd /s /q "\\?\$path" }
+    if (-not (Test-Path -LiteralPath $path)) { return }
+    cmd /c rd /s /q "\\?\$path"
+    if (Test-Path -LiteralPath $path) {
+        Die "could not remove $path completely. Close KJgui if it is running, then run this again."
+    }
+}
+
+# Windows can't delete the files of a running program: stop before touching
+# the install instead of leaving half of it behind.
+function Assert-NotRunning {
+    $running = @(Get-Process -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -and $_.Path.StartsWith("$Prefix\", [StringComparison]::OrdinalIgnoreCase) })
+    if ($running.Count -gt 0) {
+        Die "KJgui is running (process $($running.Id -join ', ')). Close its window, then run this again."
+    }
 }
 
 # ── Uninstall ─────────────────────────────────────────────────────────────────
 if ($Uninstall) {
+    Assert-NotRunning
     Info "Removing KJgui from $Prefix"
     Remove-Tree $Prefix
     Remove-Item -Force -ErrorAction SilentlyContinue $Shim, $Shortcut
@@ -114,75 +126,74 @@ if ($env:KJGUI_TARBALL) {
     $url = "https://github.com/$Repo/releases/download/$Release/$asset"
 }
 
-# ── Already up to date? ───────────────────────────────────────────────────────
+# ── Download and install ──────────────────────────────────────────────────────
+# Every run installs the bundle again: a release's bundle can be replaced under
+# the same tag, so an equal tag does not mean the same build.
 $installedTag = if (Test-Path $RelMark) { (Get-Content $RelMark -Raw).Trim() } else { '' }
 
-if (-not $Force -and (Test-Path $Launcher) -and $targetTag -and $targetTag -ne 'local' -and $installedTag -eq $targetTag) {
-    Info "KJgui $installedTag is already up to date."
-} else {
-    # Unpacked next to the install dir, without the archive's top folder: the
-    # staged paths are only 4 characters longer than the installed ones.
-    $stage   = "$Prefix.new"
-    $tarball = Join-Path $DataHome 'kjgui-download.tar.gz'
+Assert-NotRunning
+# Unpacked next to the install dir, without the archive's top folder: the
+# staged paths are only 4 characters longer than the installed ones.
+$stage   = "$Prefix.new"
+$tarball = Join-Path $DataHome 'kjgui-download.tar.gz'
+Remove-Tree $stage
+Remove-Item -Force -ErrorAction SilentlyContinue $tarball
+
+try {
+    if ($env:KJGUI_TARBALL) {
+        Info "Using local bundle: $($env:KJGUI_TARBALL)"
+        if (-not (Test-Path $env:KJGUI_TARBALL)) { Die "no such file: $($env:KJGUI_TARBALL)" }
+        Copy-Item $env:KJGUI_TARBALL $tarball
+    } else {
+        if ($installedTag -and $installedTag -ne $targetTag) {
+            Info "Updating KJgui $installedTag -> $targetTag (windows-$arch)"
+        } else {
+            Info "Downloading KJgui $targetTag (windows-$arch)"
+        }
+        # curl.exe ships with Windows 10 (1803+) like tar.exe. Windows
+        # PowerShell's Invoke-WebRequest with its progress bar takes ~8x
+        # longer for the bundle.
+        if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
+            curl.exe -fL --progress-bar -o $tarball $url
+            if ($LASTEXITCODE -ne 0) { Die "download failed: $url" }
+        } else {
+            $ProgressPreference = 'SilentlyContinue'
+            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $tarball
+        }
+    }
+
+    Info "Extracting"
+    New-Item -ItemType Directory -Force -Path $stage | Out-Null
+    tar.exe -xzf $tarball -C $stage --strip-components=1
+    if ($LASTEXITCODE -ne 0) { Die "extraction failed (corrupt download?)" }
+    if (-not (Test-Path (Join-Path $stage "bin\$AppName.bat"))) {
+        Die "bundle is missing bin\$AppName.bat, aborting"
+    }
+
+    Info "Installing to $Prefix"
+    Set-Content -Path (Join-Path $stage '.release') -Value $targetTag -NoNewline
+    Remove-Tree $Prefix
+    Move-Item $stage $Prefix
+}
+finally {
     Remove-Tree $stage
     Remove-Item -Force -ErrorAction SilentlyContinue $tarball
-
-    try {
-        if ($env:KJGUI_TARBALL) {
-            Info "Using local bundle: $($env:KJGUI_TARBALL)"
-            if (-not (Test-Path $env:KJGUI_TARBALL)) { Die "no such file: $($env:KJGUI_TARBALL)" }
-            Copy-Item $env:KJGUI_TARBALL $tarball
-        } else {
-            if ($installedTag) {
-                Info "Updating KJgui $installedTag -> $targetTag (windows-$arch)"
-            } else {
-                Info "Downloading KJgui $targetTag (windows-$arch)"
-            }
-            # curl.exe ships with Windows 10 (1803+) like tar.exe. Windows
-            # PowerShell's Invoke-WebRequest with its progress bar takes ~8x
-            # longer for the bundle.
-            if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
-                curl.exe -fL --progress-bar -o $tarball $url
-                if ($LASTEXITCODE -ne 0) { Die "download failed: $url" }
-            } else {
-                $ProgressPreference = 'SilentlyContinue'
-                Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $tarball
-            }
-        }
-
-        Info "Extracting"
-        New-Item -ItemType Directory -Force -Path $stage | Out-Null
-        tar.exe -xzf $tarball -C $stage --strip-components=1
-        if ($LASTEXITCODE -ne 0) { Die "extraction failed (corrupt download?)" }
-        if (-not (Test-Path (Join-Path $stage "bin\$AppName.bat"))) {
-            Die "bundle is missing bin\$AppName.bat, aborting"
-        }
-
-        Info "Installing to $Prefix"
-        Set-Content -Path (Join-Path $stage '.release') -Value $targetTag -NoNewline
-        Remove-Tree $Prefix
-        Move-Item $stage $Prefix
-    }
-    finally {
-        Remove-Tree $stage
-        Remove-Item -Force -ErrorAction SilentlyContinue $tarball
-    }
-
-    # ── Command on PATH ───────────────────────────────────────────────────────
-    New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
-    Set-Content -Path $Shim -Value "@echo off`r`n`"$Launcher`" %*`r`n" -Encoding ascii
-
-    # ── Start Menu entry ──────────────────────────────────────────────────────
-    try {
-        $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut($Shortcut)
-        $lnk.TargetPath = $Launcher
-        $lnk.WorkingDirectory = $env:USERPROFILE
-        $lnk.Description = 'KJgui: LA-ICP-MS data reduction'
-        $lnk.Save()
-    } catch { Warn "could not create the Start Menu entry: $_" }
-
-    Info "Installed KJgui $targetTag, command: $AppName"
 }
+
+# ── Command on PATH ───────────────────────────────────────────────────────────
+New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
+Set-Content -Path $Shim -Value "@echo off`r`n`"$Launcher`" %*`r`n" -Encoding ascii
+
+# ── Start Menu entry ──────────────────────────────────────────────────────────
+try {
+    $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut($Shortcut)
+    $lnk.TargetPath = $Launcher
+    $lnk.WorkingDirectory = $env:USERPROFILE
+    $lnk.Description = 'KJgui: LA-ICP-MS data reduction'
+    $lnk.Save()
+} catch { Warn "could not create the Start Menu entry: $_" }
+
+Info "Installed KJgui $targetTag, command: $AppName"
 
 # ── Ensure BinDir is on the user PATH for future shells ────────────────────────
 $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')

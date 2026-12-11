@@ -24,12 +24,17 @@ option_index(options, value) = findfirst(==(value), options)
 
 """
 A Menu over `options` preselecting `current`, calling `f(choice)` when the user
-picks a different option.
+picks a different option than the one selected.
 """
 function choice_menu!(f, pos, options, current; searchable = false, kwargs...)
     menu = Menu(pos; options, default = option_index(options, current), searchable, kwargs...)
+    # Compare with the last choice, not with `current`: menus that outlive one
+    # pick (the format prompt's and the panels') must react when the user goes back
+    # to the option they started with.
+    selected = Ref{Any}(current)
     on(menu.selection) do choice
-        (isnothing(choice) || choice == current) && return
+        (isnothing(choice) || choice == selected[]) && return
+        selected[] = choice
         f(choice)
     end
     return menu
@@ -60,15 +65,25 @@ Makie.close!(d::Dialog) = (close!(d.modal); d)
 rebuild_on!(d::Dialog, observables...) =
     onany((_...) -> (isopen(d) && rebuild!(d); nothing), observables...)
 
+"""
+Where the dashboard gets file system paths from: [`pick_folder`](@ref) and
+[`pick_save_path`](@ref). [`NativeDialogs`](@ref) asks the user through the
+system's dialogs; tests and scripted walkthroughs pass their own subtype.
+"""
+abstract type FileDialogs end
+
+"The operating system's folder and save dialogs."
+struct NativeDialogs <: FileDialogs end
+
 "Folder picked in the native dialog, or `nothing` if cancelled."
-function pick_folder()
+function pick_folder(::NativeDialogs)
     path = Ref(Ptr{UInt8}())
     result = @ccall libnfd.NFD_PickFolder(C_NULL::Ptr{Cchar}, path::Ref{Ptr{UInt8}})::Cint
     return native_dialog_result(result, path)
 end
 
 "File path chosen in the native save dialog (`filter` like `\"csv,json\"`), or `nothing`."
-function pick_save_path(filter::AbstractString)
+function pick_save_path(::NativeDialogs, filter::AbstractString)
     path = Ref(Ptr{UInt8}())
     result = @ccall libnfd.NFD_SaveDialog(filter::Cstring, C_NULL::Ptr{Cchar},
                                           path::Ref{Ptr{UInt8}})::Cint

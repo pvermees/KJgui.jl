@@ -12,28 +12,22 @@ table_data(run) = Dict{Symbol, Any}(
 """
     sample_table!(pos, s; row_height, header_height) -> Table
 
-The run as a table. Selecting a row puts that analysis on screen; the selection
-follows `s.current` when it changes elsewhere (prev/next), scrolling the row
-into view. The visible row count follows the space the layout gives the table.
+The run as a table, with as many rows as fit the space the layout gives it and
+a scrollbar for the rest. Selecting a row puts that analysis on screen; the
+selection follows `s.current` when it changes elsewhere (prev/next), scrolling
+the row into view.
 """
 function sample_table!(pos, s::Session; row_height = 22, header_height = 28)
     table = Table(pos; data = table_data(s.run[]), column_names = TABLE_COLUMNS,
                   column_widths = Float32[40, 140, 170, 110], sortable = false,
                   cell = (; height = row_height, fontsize = 11),
                   header = (; height = header_height, fontsize = 12),
-                  max_visible_rows = 20, tellheight = false, valign = :top)
+                  max_visible_rows = Makie.automatic, tellheight = false, valign = :top)
     on(run -> (table.data = table_data(run)), s.run)
-    # The cell the layout offers, not the table's own (row-count sized) box.
-    on(table.layoutobservables.suggestedbbox) do bb
-        n = max(4, floor(Int, (height(bb) - header_height) / row_height))
-        table.max_visible_rows[] == n || (table.max_visible_rows = n)
-    end
     on(sel -> isnothing(sel) || select!(s, sel.idx), table.selection)
     on(s.current) do i
         table.i_selected[] == i || (table.i_selected = i)
-        rows = table.max_visible_rows[]
-        offset = table.scroll_offset[]
-        (i <= offset || i > offset + rows) && (table.scroll_offset = clamp(i - 1, 0, max(length(s.run[]) - rows, 0)))
+        scroll_to!(table, i)
     end
     return table
 end
@@ -78,16 +72,20 @@ function build!(p::GroupPicker, layout)
     Label(scope[1, 2], "all $n analyses named \"$prefix…\""; fontsize = 12, halign = :left)
     hint!(layout[2, 1], "Grouped by name prefix, or under the reference material's " *
                         "name when only this analysis is tagged.")
-    options = reference_materials(s.config[].name)
-    for (i, rm) in enumerate(options)
-        action_button!(layout[i + 2, 1], rm; width = 300, height = 26) do
+    # Two columns: in one, the 18 reference materials of a geochronology method
+    # overflow the dialog's maximum height, and the dialog doesn't scroll.
+    buttons = GridLayout(layout[3, 1])
+    for (i, rm) in enumerate(reference_materials(s.config[].name))
+        row, col = fldmod1(i, 2)
+        action_button!(buttons[row, col], rm; width = 170, height = 26) do
             tag!(s, p.row[], rm; scope = p.all_with_prefix[] ? :prefix : :single)
             close!(p)
         end
     end
+    colgap!(buttons, 6)
+    rowgap!(buttons, 3)
     if samp.group != SAMPLE_GROUP
-        action_button!(layout[length(options) + 3, 1], "untag (back to \"sample\")";
-                       width = 300, height = 26) do
+        action_button!(layout[4, 1], "untag (back to \"sample\")"; width = 346, height = 26) do
             untag!(s, p.row[]; scope = p.all_with_prefix[] ? :group : :single)
             close!(p)
         end
